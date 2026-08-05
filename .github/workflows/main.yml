@@ -6,6 +6,12 @@ on:
       - '!main'
   workflow_dispatch:
 
+# New repositories hand workflows a read-only GITHUB_TOKEN, so the deploy
+# step cannot create the gh-pages branch. Granting write here keeps the fix
+# in the repo rather than depending on a per-repo settings toggle.
+permissions:
+  contents: write
+
 jobs:
   build:
     name: Bundle and Publish Sources
