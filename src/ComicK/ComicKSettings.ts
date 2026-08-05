@@ -91,6 +91,22 @@ export async function getCoverage(stateManager: SourceStateManager, mangaId: str
  * On: every scanlation of every chapter is listed separately so you can pick
  * per chapter. Off (default): one curated entry per chapter.
  */
+/**
+ * Genres kept off the Discover shelves. Ecchi is a genre tag, not a content
+ * rating, so safe/suggestive never excluded it - 22,677 series carry it.
+ * Search is deliberately unaffected: hiding it from browsing is not the same
+ * as making it unfindable.
+ */
+export async function getHiddenGenres(stateManager: SourceStateManager): Promise<string[]> {
+    const raw = (await stateManager.retrieve('hidden_genres') as string) ?? 'ecchi'
+    return raw.split(',').map(g => g.trim().toLowerCase()).filter(g => g.length > 0)
+}
+
+/** Drop shelf entries that have no cover art. */
+export async function getRequireCover(stateManager: SourceStateManager): Promise<boolean> {
+    return (await stateManager.retrieve('require_cover') as boolean) ?? true
+}
+
 export async function getShowAllVersions(stateManager: SourceStateManager): Promise<boolean> {
     return (await stateManager.retrieve('show_all_versions') as boolean) ?? false
 }
@@ -306,6 +322,24 @@ export function sourceSettings(stateManager: SourceStateManager) {
                                 set: async (newValue) => { await stateManager.store('preferred_origin', Array.isArray(newValue) ? newValue[0] : newValue) }
                             }),
                             allowsMultiselect: false
+                        }),
+
+                        App.createDUIInputField({
+                            id: 'hidden_genres',
+                            label: 'Hide from Discover',
+                            value: App.createDUIBinding({
+                                get: async () => (await stateManager.retrieve('hidden_genres') as string) ?? 'ecchi',
+                                set: async (newValue) => { await stateManager.store('hidden_genres', newValue) }
+                            })
+                        }),
+
+                        App.createDUISwitch({
+                            id: 'require_cover',
+                            label: 'Hide entries without cover art',
+                            value: App.createDUIBinding({
+                                get: async () => getRequireCover(stateManager),
+                                set: async (newValue) => { await stateManager.store('require_cover', newValue) }
+                            })
                         }),
 
                         App.createDUISwitch({

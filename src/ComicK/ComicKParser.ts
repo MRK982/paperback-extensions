@@ -26,6 +26,8 @@ export interface ListFilterOptions {
     minChapters: number
     /** Drop Ongoing rows untouched for longer than this many months. 0 disables. */
     staleMonths: number
+    /** Drop rows with no cover art, which render as blank tiles. */
+    requireCover?: boolean
 }
 
 /**
@@ -54,6 +56,10 @@ export function parseSearchList(items: CKSearchItem[], options: ListFilterOption
         if (!item?.hid || !item?.title) continue
         if (seen.has(item.hid)) continue
         if (!passesFilters(item, options)) continue
+
+        const cover = coverUrl(item.md_covers?.[0]?.b2key)
+        if (options.requireCover && !cover) continue
+
         seen.add(item.hid)
 
         const chapters = Number(item.last_chapter ?? 0)
@@ -66,7 +72,7 @@ export function parseSearchList(items: CKSearchItem[], options: ListFilterOption
         results.push(App.createPartialSourceManga({
             mangaId: item.hid,
             title: item.title,
-            image: coverUrl(item.md_covers?.[0]?.b2key),
+            image: cover,
             subtitle: parts.join('  ·  ')
         }))
     }

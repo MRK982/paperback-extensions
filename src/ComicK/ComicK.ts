@@ -66,6 +66,8 @@ import {
     getCachedIdentity,
     getContentRatings,
     getCoverage,
+    getHiddenGenres,
+    getRequireCover,
     getDefaultSort,
     getLanguage,
     getLockProvider,
@@ -92,7 +94,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '1.1.0',
+    version: '1.2.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -132,6 +134,7 @@ interface ShelfContext {
     minChapters: number
     ratings: string[]
     origin: string
+    hiddenGenres: string[]
 }
 
 const ORIGIN_LABEL: Record<string, string> = {
@@ -161,6 +164,7 @@ const SHELVES: Shelf[] = [
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
             .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
     },
     {
@@ -173,6 +177,7 @@ const SHELVES: Shelf[] = [
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
             .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
     },
     {
@@ -185,6 +190,7 @@ const SHELVES: Shelf[] = [
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
             .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
     },
     {
@@ -203,6 +209,7 @@ const SHELVES: Shelf[] = [
             .addQuery('minimum', Math.max(100, ctx.minChapters))
             .addQuery('sort', 'rating')
             .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
     },
     {
@@ -216,6 +223,7 @@ const SHELVES: Shelf[] = [
             .addQuery('minimum', Math.max(200, ctx.minChapters))
             .addQuery('sort', 'user_follow_count')
             .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
     },
     {
@@ -229,6 +237,7 @@ const SHELVES: Shelf[] = [
             .addQuery('minimum', Math.max(40, ctx.minChapters))
             .addQuery('sort', 'follow')
             .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
     },
     {
@@ -241,6 +250,7 @@ const SHELVES: Shelf[] = [
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
             .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
     }
 ]
@@ -456,7 +466,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const ctx: ShelfContext = {
             minChapters: options.minChapters,
             ratings: await getContentRatings(this.stateManager),
-            origin: await getPreferredOrigin(this.stateManager)
+            origin: await getPreferredOrigin(this.stateManager),
+            hiddenGenres: await getHiddenGenres(this.stateManager)
         }
 
         const promises: Promise<void>[] = []
@@ -504,7 +515,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const ctx: ShelfContext = {
             minChapters: options.minChapters,
             ratings: await getContentRatings(this.stateManager),
-            origin: await getPreferredOrigin(this.stateManager)
+            origin: await getPreferredOrigin(this.stateManager),
+            hiddenGenres: await getHiddenGenres(this.stateManager)
         }
 
         const items = await this.fetchJson<CKSearchItem[]>(shelf.url(page, ctx))
@@ -754,7 +766,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
     private async filterOptions(): Promise<ListFilterOptions> {
         return {
             minChapters: await getMinChapters(this.stateManager),
-            staleMonths: await getStaleMonths(this.stateManager)
+            staleMonths: await getStaleMonths(this.stateManager),
+            requireCover: await getRequireCover(this.stateManager)
         }
     }
 
