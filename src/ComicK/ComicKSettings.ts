@@ -1,4 +1,6 @@
 import { SourceStateManager } from '@paperback/types'
+import { ProviderBinding } from './ComicKInterfaces'
+import { PROVIDERS } from './ComicKProviders'
 import {
     CK_CONTENT_RATINGS,
     CK_MIRRORS,
@@ -70,6 +72,35 @@ export async function cacheMirrorSlug(stateManager: SourceStateManager, mangaId:
     const map = (await stateManager.retrieve('mirror_slug_map') as Record<string, string>) ?? {}
     map[mangaId] = slug
     await stateManager.store('mirror_slug_map', map)
+}
+
+/* ------------------------------------------------------------------ *
+ * Image providers
+ * ------------------------------------------------------------------ */
+
+export async function getPreferredProvider(stateManager: SourceStateManager): Promise<string> {
+    return (await stateManager.retrieve('preferred_provider') as string) ?? 'comick-mirror'
+}
+
+/** When on, a series keeps the provider it first resolved to. Default on. */
+export async function getLockProvider(stateManager: SourceStateManager): Promise<boolean> {
+    return (await stateManager.retrieve('lock_provider') as boolean) ?? true
+}
+
+/** Only consulted when the pinned provider fails. Default off. */
+export async function getAllowFailover(stateManager: SourceStateManager): Promise<boolean> {
+    return (await stateManager.retrieve('allow_failover') as boolean) ?? false
+}
+
+export async function getBinding(stateManager: SourceStateManager, mangaId: string): Promise<ProviderBinding | undefined> {
+    const map = (await stateManager.retrieve('provider_bindings') as Record<string, ProviderBinding>) ?? {}
+    return map[mangaId]
+}
+
+export async function setBinding(stateManager: SourceStateManager, mangaId: string, binding: ProviderBinding): Promise<void> {
+    const map = (await stateManager.retrieve('provider_bindings') as Record<string, ProviderBinding>) ?? {}
+    map[mangaId] = binding
+    await stateManager.store('provider_bindings', map)
 }
 
 /**
@@ -230,6 +261,50 @@ export function sourceSettings(stateManager: SourceStateManager) {
                                 get: async () => (await stateManager.retrieve('rec_seeds') as string) ?? '',
                                 set: async (newValue) => { await stateManager.store('rec_seeds', newValue) }
                             })
+                        })
+                    ]
+                }),
+
+                App.createDUISection({
+                    id: 'providers',
+                    header: 'Image Sources',
+                    footer: 'The catalogue, filters and chapter list always come from official ComicK, so changing source can never change which chapters exist - only where their images load from. With locking on, a series keeps whichever source it first resolved to, so a long read never switches translation or quality partway through.',
+                    isHidden: false,
+                    rows: async () => [
+                        App.createDUISelect({
+                            id: 'preferred_provider',
+                            label: 'Preferred source',
+                            options: PROVIDERS.map(p => p.id),
+                            labelResolver: async (option) => PROVIDERS.find(p => p.id === option)?.name ?? option,
+                            value: App.createDUIBinding({
+                                get: async () => [await getPreferredProvider(stateManager)],
+                                set: async (newValue) => { await stateManager.store('preferred_provider', Array.isArray(newValue) ? newValue[0] : newValue) }
+                            }),
+                            allowsMultiselect: false
+                        }),
+
+                        App.createDUISwitch({
+                            id: 'lock_provider',
+                            label: 'Lock source per series',
+                            value: App.createDUIBinding({
+                                get: async () => getLockProvider(stateManager),
+                                set: async (newValue) => { await stateManager.store('lock_provider', newValue) }
+                            })
+                        }),
+
+                        App.createDUISwitch({
+                            id: 'allow_failover',
+                            label: 'Fall back if locked source fails',
+                            value: App.createDUIBinding({
+                                get: async () => getAllowFailover(stateManager),
+                                set: async (newValue) => { await stateManager.store('allow_failover', newValue) }
+                            })
+                        }),
+
+                        App.createDUIButton({
+                            id: 'clear_bindings',
+                            label: 'Unpin all series',
+                            onTap: async () => { await stateManager.store('provider_bindings', {}) }
                         })
                     ]
                 }),

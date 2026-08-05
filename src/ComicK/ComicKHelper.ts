@@ -17,6 +17,9 @@ export const CK_MIRRORS = [
     'https://comick.art'
 ]
 
+/** MangaDex: official, documented, pure JSON, no ad layer. */
+export const MD_API = 'https://api.mangadex.org'
+
 /**
  * ComicK expects repeated plain query keys (genres=a&genres=b).
  * Verified against the live API: the bracketed `genres[]=a` form that

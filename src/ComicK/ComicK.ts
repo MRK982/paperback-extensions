@@ -28,9 +28,6 @@ import {
     CKComicResponse,
     CKGenre,
     CKSearchItem,
-    MirrorChapterList,
-    MirrorPageList,
-    MirrorSearchResponse,
     RequestMetadata
 } from './ComicKInterfaces'
 
@@ -42,10 +39,8 @@ import {
     CK_SITE,
     CK_SORTS,
     CK_STATUS,
-    decodeChapterId,
-    groupsMatch,
-    parseJsonScript,
-    slugify
+    MD_API,
+    decodeChapterId
 } from './ComicKHelper'
 
 import {
@@ -56,16 +51,26 @@ import {
 } from './ComicKParser'
 
 import {
-    cacheMirrorSlug,
+    PROVIDERS,
+    ProviderContext,
+    providerById,
+    providerOrder
+} from './ComicKProviders'
+
+import {
     cacheIdentity,
+    getAllowFailover,
+    getBinding,
     getCachedIdentity,
-    getCachedMirrorSlug,
     getContentRatings,
     getDefaultSort,
     getLanguage,
+    getLockProvider,
     getMinChapters,
     getMirror,
+    getPreferredProvider,
     getSeeds,
+    setBinding,
     getShowAltTitles,
     getStaleMonths,
     sourceSettings
@@ -77,7 +82,7 @@ const GENRES = genreData as unknown as CKGenre[]
 
 export const ComicKInfo: SourceInfo = {
     author: 'Joshua',
-    description: 'Official ComicK catalogue with a global chapter-count floor, the full tag taxonomy, time-windowed trending and community recommendations. Page images are transported via a mirror.',
+    description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
     version: '1.0.0',
@@ -98,12 +103,6 @@ const CHAPTER_PAGE_SIZE = 500
 
 /** Safety stop; 250 x 500 rows is far beyond any real series. */
 const MAX_CHAPTER_PAGES = 250
-
-interface MirrorResolution {
-    slug: string
-    /** Populated when resolution probed with a chapter number. */
-    lookup?: MirrorChapterList
-}
 
 /** 0.8 filter UI is tag-based, so a numeric floor is expressed as buckets. */
 const LENGTH_BUCKETS = [20, 50, 100, 200, 300, 500]
@@ -226,15 +225,20 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         requestTimeout: 20000,
         interceptor: {
             interceptRequest: async (request: Request) => {
-                // Two hosts are in play; each needs its own referer.
-                const isMirror = !request.url.includes('comick.dev')
-                const origin = isMirror ? await getMirror(this.stateManager) : CK_SITE
-
-                request.headers = {
+                // Three hosts are in play. MangaDex is a plain public API and
+                // wants no spoofed referer; the other two do.
+                const url = request.url
+                const headers: Record<string, string> = {
                     ...(request.headers ?? {}),
-                    referer: `${origin}/`,
                     'user-agent': await this.requestManager.getDefaultUserAgent()
                 }
+
+                if (!url.includes('mangadex.org')) {
+                    const origin = url.includes('comick.dev') ? CK_SITE : await getMirror(this.stateManager)
+                    headers['referer'] = `${origin}/`
+                }
+
+                request.headers = headers
                 return request
             },
             interceptResponse: async (response) => {
@@ -593,45 +597,78 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
     }
 
     async getChapterDetails(mangaId: string, chapterId: string): Promise<ChapterDetails> {
-        const mirror = await getMirror(this.stateManager)
         const { chap, lang, group } = decodeChapterId(chapterId)
-        const resolved = await this.resolveMirrorSlug(mangaId, chap)
-        const slug = resolved.slug
+        const ctx = await this.providerContext()
+        const params = { chap, lang, group }
 
-        // The mirror can be queried for a single chapter number, which returns
-        // one row per scanlation group. Prefer the same group the official list
-        // credited, so the reader stays consistent release to release.
-        const lookup = resolved.lookup ?? await this.fetchJson<MirrorChapterList>(
-            new CKUrlBuilder(mirror)
-                .addPath('api').addPath('comics').addPath(slug).addPath('chapter-list')
-                .addQuery('lang', lang)
-                .addQuery('chap', chap)
-                .build()
+        const locked = await getLockProvider(this.stateManager)
+        const binding = await getBinding(this.stateManager, mangaId)
+
+        // A pinned series stays on its provider. Switching mid-read would
+        // change translation group and image quality partway through, which
+        // is exactly what pinning exists to prevent.
+        if (binding) {
+            const pinned = providerById(binding.p)
+            if (pinned) {
+                try {
+                    const pages = await pinned.pages(ctx, { ...params, key: binding.k })
+                    if (pages.length > 0) return App.createChapterDetails({ id: chapterId, mangaId, pages })
+                } catch {
+                    // fall through to the failover decision below
+                }
+
+                if (locked && !(await getAllowFailover(this.stateManager))) {
+                    throw new Error(`${pinned.name} has no images for chapter ${chap}. This series is pinned to ${pinned.name}; enable "Fall back if locked source fails" in settings, or use "Unpin all series" to re-scan.`)
+                }
+            }
+        }
+
+        const identity = await this.identityFor(mangaId)
+        const order = providerOrder(await getPreferredProvider(this.stateManager))
+            .filter(p => p.id !== binding?.p)
+
+        for (const provider of order) {
+            try {
+                const key = await provider.resolve(ctx, {
+                    title: identity.title ?? '',
+                    officialSlug: identity.slug,
+                    lang
+                })
+                if (!key) continue
+
+                const pages = await provider.pages(ctx, { ...params, key })
+                if (pages.length === 0) continue
+
+                await setBinding(this.stateManager, mangaId, { p: provider.id, k: key })
+                return App.createChapterDetails({ id: chapterId, mangaId, pages })
+            } catch {
+                // try the next provider
+            }
+        }
+
+        throw new Error(`No image source has chapter ${chap} for this series. ComicK lists it, but neither ${PROVIDERS.map(p => p.name).join(' nor ')} carries readable pages for it.`)
+    }
+
+    private async providerContext(): Promise<ProviderContext> {
+        return {
+            fetchJson: this.fetchJson.bind(this),
+            fetchText: this.fetchText.bind(this),
+            cheerio: this.cheerio,
+            mirror: await getMirror(this.stateManager)
+        }
+    }
+
+    /** Official slug + title, from cache when the series page loaded it. */
+    private async identityFor(mangaId: string): Promise<{ slug?: string, title?: string }> {
+        const cached = await getCachedIdentity(this.stateManager, mangaId)
+        if (cached?.slug || cached?.title) return cached
+
+        const details = await this.fetchJson<CKComicResponse>(
+            new CKUrlBuilder(CK_API).addPath('comic').addPath(mangaId).build()
         )
-
-        const candidates = lookup?.data ?? []
-        if (candidates.length === 0) {
-            throw new Error(`Chapter ${chap} is not available on the image mirror yet. It may have been published on ComicK but not mirrored.`)
-        }
-
-        const preferred = candidates.find(row => {
-            const names = Array.isArray(row.group_name) ? row.group_name : [row.group_name]
-            return names.some(name => groupsMatch(name, group))
-        }) ?? candidates[0]!
-
-        const path = `${preferred.hid}-chapter-${preferred.chap ?? chap}-${preferred.lang || lang}`
-        const html = await this.fetchText(`${mirror}/comic/${slug}/${path}`)
-
-        const data = parseJsonScript<MirrorPageList>(this.cheerio, html, '#sv-data')
-        const pages = (data?.chapter?.images ?? [])
-            .map(image => image?.url)
-            .filter((url): url is string => !!url)
-
-        if (pages.length === 0) {
-            throw new Error('This chapter returned no pages. It may be hosted externally by the scanlation group.')
-        }
-
-        return App.createChapterDetails({ id: chapterId, mangaId, pages })
+        const identity = { slug: details?.comic?.slug, title: details?.comic?.title }
+        await cacheIdentity(this.stateManager, mangaId, identity.slug, identity.title)
+        return identity
     }
 
     /**
@@ -639,87 +676,6 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
      * are joined on slug, with a title search as fallback. Results are
      * cached to keep this to one extra request per series.
      */
-    private async resolveMirrorSlug(mangaId: string, probeChap?: string): Promise<MirrorResolution> {
-        const language = await getLanguage(this.stateManager)
-        const mirror = await getMirror(this.stateManager)
-
-        const cached = await getCachedMirrorSlug(this.stateManager, mangaId)
-        if (cached) return { slug: cached }
-
-        // Details were almost certainly loaded moments ago to render the series
-        // page; reuse that instead of fetching the document again.
-        let identity = await getCachedIdentity(this.stateManager, mangaId)
-
-        if (!identity?.slug && !identity?.title) {
-            const details = await this.fetchJson<CKComicResponse>(
-                new CKUrlBuilder(CK_API).addPath('comic').addPath(mangaId).build()
-            )
-            identity = { slug: details?.comic?.slug, title: details?.comic?.title }
-        }
-
-        const officialSlug = identity?.slug
-        const title = identity?.title
-        if (!officialSlug && !title) throw new Error(`Could not resolve series "${mangaId}".`)
-
-        const candidates: string[] = []
-        if (officialSlug) {
-            candidates.push(officialSlug)
-            // Official slugs are sometimes prefixed for sort order ("00-solo-leveling").
-            const stripped = officialSlug.replace(/^\d+-/, '')
-            if (stripped !== officialSlug) candidates.push(stripped)
-        }
-        if (title) {
-            const fromTitle = slugify(title)
-            if (!candidates.includes(fromTitle)) candidates.push(fromTitle)
-        }
-
-        // When resolving on the way to reading a chapter, the probe carries the
-        // chapter number so a successful match doubles as the chapter lookup
-        // instead of costing a second round trip.
-        for (const candidate of candidates) {
-            try {
-                const probe = await this.fetchJson<MirrorChapterList>(
-                    new CKUrlBuilder(mirror)
-                        .addPath('api').addPath('comics').addPath(candidate).addPath('chapter-list')
-                        .addQuery('lang', language)
-                        .addQuery('chap', probeChap)
-                        .build()
-                )
-                if ((probe?.data ?? []).length > 0) {
-                    await cacheMirrorSlug(this.stateManager, mangaId, candidate)
-                    return { slug: candidate, lookup: probeChap ? probe : undefined }
-                }
-            } catch {
-                // try the next candidate
-            }
-        }
-
-        // Last resort: search the mirror by title.
-        if (title) {
-            try {
-                const found = await this.fetchJson<MirrorSearchResponse>(
-                    new CKUrlBuilder(mirror).addPath('api').addPath('search').addQuery('q', title).build()
-                )
-                const match = (found?.data ?? []).find(row =>
-                    row?.title?.toLowerCase() === title.toLowerCase()
-                ) ?? found?.data?.[0]
-
-                if (match?.slug) {
-                    await cacheMirrorSlug(this.stateManager, mangaId, match.slug)
-                    return { slug: match.slug }
-                }
-            } catch {
-                // fall through
-            }
-        }
-
-        throw new Error(`"${title ?? mangaId}" could not be matched on the image mirror, so its chapters cannot be read. The series may not exist there.`)
-    }
-
-    /* -------------------------------------------------------------- *
-     * Transport
-     * -------------------------------------------------------------- */
-
     private async filterOptions(): Promise<ListFilterOptions> {
         return {
             minChapters: await getMinChapters(this.stateManager),

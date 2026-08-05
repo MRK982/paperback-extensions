@@ -165,6 +165,47 @@ export interface MirrorPageList {
 }
 
 /* ------------------------------------------------------------------ *
+ * MangaDex provider
+ * ------------------------------------------------------------------ */
+
+export interface MDMangaList {
+    data?: {
+        id: string
+        attributes?: {
+            title?: Record<string, string>
+            altTitles?: Record<string, string>[]
+        }
+    }[]
+}
+
+export interface MDChapterList {
+    data?: {
+        id: string
+        attributes?: {
+            chapter?: string | null
+            translatedLanguage?: string
+            pages?: number
+        }
+        relationships?: { type: string, attributes?: { name?: string } }[]
+    }[]
+}
+
+export interface MDAtHome {
+    baseUrl?: string
+    chapter?: {
+        hash?: string
+        data?: string[]
+        dataSaver?: string[]
+    }
+}
+
+/** Which provider a series is pinned to, and its key on that provider. */
+export interface ProviderBinding {
+    p: string
+    k: string
+}
+
+/* ------------------------------------------------------------------ *
  * Paging
  * ------------------------------------------------------------------ */
 
