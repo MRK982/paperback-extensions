@@ -45,9 +45,11 @@ import {
 
 import {
     ListFilterOptions,
+    analyzeGroups,
     parseComicDetails,
     parseOfficialChapters,
-    parseSearchList
+    parseSearchList,
+    rankGroups
 } from './ComicKParser'
 
 import {
@@ -63,9 +65,11 @@ import {
     getBinding,
     getCachedIdentity,
     getContentRatings,
+    getCoverage,
     getDefaultSort,
     getLanguage,
     getLockProvider,
+    getPreferOwnGroups,
     getPreferredGroups,
     getPreferredOrigin,
     getMinChapters,
@@ -562,7 +566,11 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         // without re-fetching this same document.
         await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title)
 
-        return parseComicDetails(response, await getShowAltTitles(this.stateManager))
+        return parseComicDetails(
+            response,
+            await getShowAltTitles(this.stateManager),
+            await getCoverage(this.stateManager, mangaId)
+        )
     }
 
     /* -------------------------------------------------------------- *
@@ -598,7 +606,26 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             page++
         }
 
-        const chapters = parseOfficialChapters(rows, language, await getPreferredGroups(this.stateManager))
+        // Rank groups by how much of THIS series each actually covers, then
+        // let that ranking drive which release each chapter is credited to.
+        // Pinning a 90%-coverage group means the missing 10% silently comes
+        // from someone who renames the characters.
+        const coverage = analyzeGroups(rows, language)
+        const ranked = rankGroups(
+            coverage,
+            await getPreferredGroups(this.stateManager),
+            await getPreferOwnGroups(this.stateManager)
+        )
+
+        // Store in the order actually used for selection, so the series page
+        // shows the best group first rather than the longest raw run.
+        const byRank = new Map(ranked.map((name, i) => [name, i]))
+        const displayed = [...coverage]
+            .sort((a, b) => (byRank.get(a.name) ?? 999) - (byRank.get(b.name) ?? 999))
+            .slice(0, 6)
+        await this.stateManager.store('coverage_' + mangaId, displayed)
+
+        const chapters = parseOfficialChapters(rows, language, ranked)
 
         if (chapters.length === 0) {
             throw new Error(`ComicK lists no ${language} chapters for this series. Try another chapter language in the source settings.`)

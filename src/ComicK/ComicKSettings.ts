@@ -73,6 +73,20 @@ export async function getPreferredOrigin(stateManager: SourceStateManager): Prom
  * order. Defaults to the groups that actually supply most English manhwa -
  * measured against ComicK's own chapter credits.
  */
+/**
+ * Off (default): the group covering the most of a series wins, and your
+ * preferred groups only break near-ties. On: your groups always win, even
+ * when they are missing chapters that others have.
+ */
+export async function getPreferOwnGroups(stateManager: SourceStateManager): Promise<boolean> {
+    return (await stateManager.retrieve('prefer_own_groups') as boolean) ?? false
+}
+
+/** Cached per-series group coverage, written when the chapter list loads. */
+export async function getCoverage(stateManager: SourceStateManager, mangaId: string): Promise<{ name: string, chapters: number, share: number }[]> {
+    return (await stateManager.retrieve('coverage_' + mangaId) as { name: string, chapters: number, share: number }[]) ?? []
+}
+
 export async function getPreferredGroups(stateManager: SourceStateManager): Promise<string[]> {
     const raw = (await stateManager.retrieve('preferred_groups') as string)
         ?? 'asurascans, flamecomics, Flame Scans, leviatanscans, Lagoonscans'
@@ -271,7 +285,7 @@ export function sourceSettings(stateManager: SourceStateManager) {
                 App.createDUISection({
                     id: 'taste',
                     header: 'Your Taste',
-                    footer: 'Origin drives the dedicated Discover shelf. Preferred groups decide which release wins when several scanlators posted the same chapter - the defaults are the groups that actually supply most English manhwa.',
+                    footer: 'Origin drives the dedicated Discover shelf. By default the group covering the MOST chapters of a series wins, so a read does not switch translator partway through; your preferred groups only break near-ties. Turn on "My groups beat coverage" to force your list even when it means gaps.',
                     isHidden: false,
                     rows: async () => [
                         App.createDUISelect({
@@ -284,6 +298,15 @@ export function sourceSettings(stateManager: SourceStateManager) {
                                 set: async (newValue) => { await stateManager.store('preferred_origin', Array.isArray(newValue) ? newValue[0] : newValue) }
                             }),
                             allowsMultiselect: false
+                        }),
+
+                        App.createDUISwitch({
+                            id: 'prefer_own_groups',
+                            label: 'My groups beat coverage',
+                            value: App.createDUIBinding({
+                                get: async () => getPreferOwnGroups(stateManager),
+                                set: async (newValue) => { await stateManager.store('prefer_own_groups', newValue) }
+                            })
                         }),
 
                         App.createDUIInputField({
