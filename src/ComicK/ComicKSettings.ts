@@ -87,6 +87,14 @@ export async function getCoverage(stateManager: SourceStateManager, mangaId: str
     return (await stateManager.retrieve('coverage_' + mangaId) as { name: string, chapters: number, share: number }[]) ?? []
 }
 
+/**
+ * On: every scanlation of every chapter is listed separately so you can pick
+ * per chapter. Off (default): one curated entry per chapter.
+ */
+export async function getShowAllVersions(stateManager: SourceStateManager): Promise<boolean> {
+    return (await stateManager.retrieve('show_all_versions') as boolean) ?? false
+}
+
 export async function getPreferredGroups(stateManager: SourceStateManager): Promise<string[]> {
     const raw = (await stateManager.retrieve('preferred_groups') as string)
         ?? 'asurascans, flamecomics, Flame Scans, leviatanscans, Lagoonscans'
@@ -298,6 +306,15 @@ export function sourceSettings(stateManager: SourceStateManager) {
                                 set: async (newValue) => { await stateManager.store('preferred_origin', Array.isArray(newValue) ? newValue[0] : newValue) }
                             }),
                             allowsMultiselect: false
+                        }),
+
+                        App.createDUISwitch({
+                            id: 'show_all_versions',
+                            label: 'List every scanlation separately',
+                            value: App.createDUIBinding({
+                                get: async () => getShowAllVersions(stateManager),
+                                set: async (newValue) => { await stateManager.store('show_all_versions', newValue) }
+                            })
                         }),
 
                         App.createDUISwitch({

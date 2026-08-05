@@ -173,6 +173,26 @@ export function analyzeGroups(items: CKChapterItem[], language: string): GroupCo
     const perGroup = new Map<string, Set<number>>()
     const allChapters = new Set<number>()
 
+    /**
+     * ComicK files the same scanlator under several group records over time -
+     * "Asura" and "asurascans" are one team. Counted apart they look like two
+     * partial groups; merged they are one complete one. On Omniscient Reader
+     * that is the difference between a 282-chapter run and a 313-chapter one.
+     */
+    const canonical = new Map<string, string>()
+    const resolveAlias = (name: string): string => {
+        const cached = canonical.get(name)
+        if (cached) return cached
+        for (const existing of perGroup.keys()) {
+            if (groupsMatch(existing, name)) {
+                canonical.set(name, existing)
+                return existing
+            }
+        }
+        canonical.set(name, name)
+        return name
+    }
+
     for (const item of items) {
         if (item.lang && item.lang !== language) continue
         const num = Number(item.chap ?? NaN)
@@ -185,9 +205,10 @@ export function analyzeGroups(items: CKChapterItem[], language: string): GroupCo
         ].filter((n): n is string => !!n)
 
         for (const name of names) {
-            const set = perGroup.get(name) ?? new Set<number>()
+            const identity = resolveAlias(name)
+            const set = perGroup.get(identity) ?? new Set<number>()
             set.add(num)
-            perGroup.set(name, set)
+            perGroup.set(identity, set)
         }
     }
 
@@ -293,7 +314,8 @@ export function rankGroups(
 export function parseOfficialChapters(
     items: CKChapterItem[],
     language: string,
-    preferredGroups: string[] = []
+    preferredGroups: string[] = [],
+    showAllVersions = false
 ): Chapter[] {
     const chapters: Chapter[] = []
     const seen = new Set<string>()
@@ -334,6 +356,44 @@ export function parseOfficialChapters(
             bestPerChapter.set(key, item)
             bestRank.set(key, r)
         }
+    }
+
+    if (showAllVersions) {
+        // Every scanlation listed separately so the reader picks. Chapter ids
+        // already carry the group, so each row is independently addressable.
+        const rows: Chapter[] = []
+        let index = 0
+
+        for (const item of items) {
+            if (!item?.hid) continue
+            if (item.lang && item.lang !== language) continue
+
+            const chapNum = Number(item.chap ?? 0)
+            const volume = Number(item.vol ?? 0)
+            const groupTitle = item.md_chapters_groups?.[0]?.md_groups?.title
+            const group = groupTitle
+                ?? (Array.isArray(item.group_name) ? item.group_name.filter(Boolean).join(', ') : '')
+
+            const published = item.publish_at ?? item.created_at
+            const parsed = published ? new Date(published) : undefined
+            const time = parsed && !isNaN(parsed.getTime()) ? parsed : new Date()
+
+            rows.push(App.createChapter({
+                id: encodeChapterId(item.chap ?? String(chapNum), item.lang || language, group),
+                name: item.title?.trim() ? item.title.trim() : '',
+                chapNum: isNaN(chapNum) ? 0 : chapNum,
+                volume: isNaN(volume) ? 0 : volume,
+                langCode: item.lang || language,
+                group,
+                time,
+                sortingIndex: index--
+            }))
+        }
+
+        return rows.map(chapter => {
+            chapter.sortingIndex += rows.length
+            return App.createChapter(chapter)
+        })
     }
 
     for (const item of items) {

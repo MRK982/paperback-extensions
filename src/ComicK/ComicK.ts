@@ -77,6 +77,7 @@ import {
     getPreferredProvider,
     getSeeds,
     setBinding,
+    getShowAllVersions,
     getShowAltTitles,
     getStaleMonths,
     sourceSettings
@@ -625,7 +626,12 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             .slice(0, 6)
         await this.stateManager.store('coverage_' + mangaId, displayed)
 
-        const chapters = parseOfficialChapters(rows, language, ranked)
+        const chapters = parseOfficialChapters(
+            rows,
+            language,
+            ranked,
+            await getShowAllVersions(this.stateManager)
+        )
 
         if (chapters.length === 0) {
             throw new Error(`ComicK lists no ${language} chapters for this series. Try another chapter language in the source settings.`)
