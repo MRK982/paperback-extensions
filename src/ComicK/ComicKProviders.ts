@@ -103,8 +103,10 @@ const comickMirror: ImageProvider = {
                         .build()
                 )
                 if ((probe?.data ?? []).length > 0) return candidate
-            } catch {
-                // next candidate
+            } catch (error) {
+                // A rate limit is not evidence the slug is wrong; abort so the
+                // caller can retry instead of falsely pinning another provider.
+                if ((error as Error)?.name === 'RateLimitedError') throw error
             }
         }
 

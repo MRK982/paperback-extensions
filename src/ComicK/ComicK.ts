@@ -111,6 +111,20 @@ const CHAPTER_PAGE_SIZE = 500
 /** Safety stop; 250 x 500 rows is far beyond any real series. */
 const MAX_CHAPTER_PAGES = 250
 
+const RATE_LIMIT_RETRIES = 2
+const RATE_LIMIT_BACKOFF_MS = 1500
+
+/**
+ * Distinguishes "slow down" from "not here" so provider resolution never
+ * mistakes a rate limit for a missing series.
+ */
+export class RateLimitedError extends Error {
+    constructor(message: string) {
+        super(message)
+        this.name = 'RateLimitedError'
+    }
+}
+
 /** 0.8 filter UI is tag-based, so a numeric floor is expressed as buckets. */
 const LENGTH_BUCKETS = [20, 50, 100, 200, 300, 500]
 
@@ -747,13 +761,26 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
     }
 
     private async fetchText(url: string): Promise<string> {
-        const response = await this.requestManager.schedule(App.createRequest({ url, method: 'GET' }), 1)
+        let response = await this.requestManager.schedule(App.createRequest({ url, method: 'GET' }), 1)
+
+        // A 429 means "ask again later", not "this does not exist". Treating it
+        // as a miss is actively harmful here: series resolution walks a list of
+        // candidate slugs, so a rate-limited probe would look like a dead end
+        // and pin the series to the wrong provider permanently.
+        for (let attempt = 0; attempt < RATE_LIMIT_RETRIES && response.status === 429; attempt++) {
+            await new Promise(resolve => setTimeout(resolve, RATE_LIMIT_BACKOFF_MS * (attempt + 1)))
+            response = await this.requestManager.schedule(App.createRequest({ url, method: 'GET' }), 1)
+        }
+
         const body = typeof response.data === 'string' ? response.data : String(response.data ?? '')
 
         if (response.status < 200 || response.status >= 300) {
             const host = url.includes('comick.dev') ? 'comick.dev' : 'the image mirror'
             if (body.includes('Just a moment') || body.includes('challenge-platform')) {
                 throw new Error(`Cloudflare is challenging ${host}. Open the source settings and run the Cloudflare bypass, then retry.`)
+            }
+            if (response.status === 429) {
+                throw new RateLimitedError(`${host} is rate limiting requests. Wait a moment and try again.`)
             }
             throw new Error(`Request to ${host} failed (${response.status}).`)
         }
