@@ -66,6 +66,8 @@ import {
     getDefaultSort,
     getLanguage,
     getLockProvider,
+    getPreferredGroups,
+    getPreferredOrigin,
     getMinChapters,
     getMirror,
     getPreferredProvider,
@@ -110,11 +112,18 @@ const LENGTH_BUCKETS = [20, 50, 100, 200, 300, 500]
 interface ShelfContext {
     minChapters: number
     ratings: string[]
+    origin: string
+}
+
+const ORIGIN_LABEL: Record<string, string> = {
+    kr: 'Manhwa',
+    cn: 'Manhua',
+    jp: 'Manga'
 }
 
 interface Shelf {
     id: string
-    title: string
+    title: string | ((ctx: ShelfContext) => string)
     type: HomeSectionType
     /** Absent for shelves that are not a plain search query. */
     url?: (page: number, ctx: ShelfContext) => string
@@ -163,11 +172,11 @@ const SHELVES: Shelf[] = [
     },
     {
         id: 'long_manhua',
-        title: 'Long Manhua, Highly Rated',
+        title: (ctx) => `Long ${ORIGIN_LABEL[ctx.origin] ?? 'Series'}, Highly Rated`,
         type: HomeSectionType.singleRowNormal,
         paged: true,
         url: (page, ctx) => search()
-            .addQuery('country', 'cn')
+            .addQuery('country', ctx.origin)
             .addQuery('minimum', Math.max(100, ctx.minChapters))
             .addQuery('sort', 'rating')
             .addQuery('content_rating', ctx.ratings)
@@ -420,7 +429,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const options = await this.filterOptions()
         const ctx: ShelfContext = {
             minChapters: options.minChapters,
-            ratings: await getContentRatings(this.stateManager)
+            ratings: await getContentRatings(this.stateManager),
+            origin: await getPreferredOrigin(this.stateManager)
         }
 
         const promises: Promise<void>[] = []
@@ -446,7 +456,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
 
                     const section = App.createHomeSection({
                         id: shelf.id,
-                        title: shelf.title,
+                        title: typeof shelf.title === 'function' ? shelf.title(ctx) : shelf.title,
                         containsMoreItems: shelf.paged,
                         type: shelf.type
                     })
@@ -467,7 +477,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const options = await this.filterOptions()
         const ctx: ShelfContext = {
             minChapters: options.minChapters,
-            ratings: await getContentRatings(this.stateManager)
+            ratings: await getContentRatings(this.stateManager),
+            origin: await getPreferredOrigin(this.stateManager)
         }
 
         const items = await this.fetchJson<CKSearchItem[]>(shelf.url(page, ctx))
@@ -587,7 +598,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             page++
         }
 
-        const chapters = parseOfficialChapters(rows, language)
+        const chapters = parseOfficialChapters(rows, language, await getPreferredGroups(this.stateManager))
 
         if (chapters.length === 0) {
             throw new Error(`ComicK lists no ${language} chapters for this series. Try another chapter language in the source settings.`)
@@ -599,7 +610,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
     async getChapterDetails(mangaId: string, chapterId: string): Promise<ChapterDetails> {
         const { chap, lang, group } = decodeChapterId(chapterId)
         const ctx = await this.providerContext()
-        const params = { chap, lang, group }
+        const params = { mangaId, chap, lang, group }
 
         const locked = await getLockProvider(this.stateManager)
         const binding = await getBinding(this.stateManager, mangaId)
@@ -654,7 +665,17 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             fetchJson: this.fetchJson.bind(this),
             fetchText: this.fetchText.bind(this),
             cheerio: this.cheerio,
-            mirror: await getMirror(this.stateManager)
+            mirror: await getMirror(this.stateManager),
+            preferredGroups: await getPreferredGroups(this.stateManager),
+            getGroupChoice: async (mangaId: string) => {
+                const map = (await this.stateManager.retrieve('group_choice') as Record<string, string>) ?? {}
+                return map[mangaId]
+            },
+            setGroupChoice: async (mangaId: string, group: string) => {
+                const map = (await this.stateManager.retrieve('group_choice') as Record<string, string>) ?? {}
+                map[mangaId] = group
+                await this.stateManager.store('group_choice', map)
+            }
         }
     }
 

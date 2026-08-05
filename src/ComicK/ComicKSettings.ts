@@ -3,6 +3,7 @@ import { ProviderBinding } from './ComicKInterfaces'
 import { PROVIDERS } from './ComicKProviders'
 import {
     CK_CONTENT_RATINGS,
+    CK_COUNTRIES,
     CK_MIRRORS,
     CK_SORTS
 } from './ComicKHelper'
@@ -57,6 +58,25 @@ export async function getSeeds(stateManager: SourceStateManager): Promise<string
 
 export async function getShowAltTitles(stateManager: SourceStateManager): Promise<boolean> {
     return (await stateManager.retrieve('show_alt_titles') as boolean) ?? true
+}
+
+/**
+ * Origin behind the dedicated Discover shelf. kr = manhwa, which is where
+ * the Asura / Flame / Leviatan releases live.
+ */
+export async function getPreferredOrigin(stateManager: SourceStateManager): Promise<string> {
+    return (await stateManager.retrieve('preferred_origin') as string) ?? 'kr'
+}
+
+/**
+ * When several scanlation groups released the same chapter, these win, in
+ * order. Defaults to the groups that actually supply most English manhwa -
+ * measured against ComicK's own chapter credits.
+ */
+export async function getPreferredGroups(stateManager: SourceStateManager): Promise<string[]> {
+    const raw = (await stateManager.retrieve('preferred_groups') as string)
+        ?? 'asurascans, flamecomics, Flame Scans, leviatanscans, Lagoonscans'
+    return raw.split(',').map(s => s.trim()).filter(s => s.length > 0)
 }
 
 /* ------------------------------------------------------------------ *
@@ -243,6 +263,36 @@ export function sourceSettings(stateManager: SourceStateManager) {
                             value: App.createDUIBinding({
                                 get: async () => getShowAltTitles(stateManager),
                                 set: async (newValue) => { await stateManager.store('show_alt_titles', newValue) }
+                            })
+                        })
+                    ]
+                }),
+
+                App.createDUISection({
+                    id: 'taste',
+                    header: 'Your Taste',
+                    footer: 'Origin drives the dedicated Discover shelf. Preferred groups decide which release wins when several scanlators posted the same chapter - the defaults are the groups that actually supply most English manhwa.',
+                    isHidden: false,
+                    rows: async () => [
+                        App.createDUISelect({
+                            id: 'preferred_origin',
+                            label: 'Preferred origin',
+                            options: ['kr', 'cn', 'jp'],
+                            labelResolver: async (option) => CK_COUNTRIES[option] ?? option,
+                            value: App.createDUIBinding({
+                                get: async () => [await getPreferredOrigin(stateManager)],
+                                set: async (newValue) => { await stateManager.store('preferred_origin', Array.isArray(newValue) ? newValue[0] : newValue) }
+                            }),
+                            allowsMultiselect: false
+                        }),
+
+                        App.createDUIInputField({
+                            id: 'preferred_groups',
+                            label: 'Preferred groups',
+                            value: App.createDUIBinding({
+                                get: async () => (await stateManager.retrieve('preferred_groups') as string)
+                                    ?? 'asurascans, flamecomics, Flame Scans, leviatanscans, Lagoonscans',
+                                set: async (newValue) => { await stateManager.store('preferred_groups', newValue) }
                             })
                         })
                     ]

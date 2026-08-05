@@ -1,6 +1,7 @@
 import { CheerioAPI } from 'cheerio'
 
 import {
+    MirrorChapter,
     MirrorChapterList,
     MirrorSearchResponse,
     MDChapterList,
@@ -26,6 +27,10 @@ export interface ProviderContext {
     fetchText(url: string): Promise<string>
     cheerio: CheerioAPI
     mirror: string
+    preferredGroups: string[]
+    /** Remembers which scanlation group proved most complete for a series. */
+    getGroupChoice(mangaId: string): Promise<string | undefined>
+    setGroupChoice(mangaId: string, group: string): Promise<void>
 }
 
 export interface ResolveParams {
@@ -35,11 +40,28 @@ export interface ResolveParams {
 }
 
 export interface PageParams {
+    mangaId: string
     key: string
     chap: string
     lang: string
     group: string
 }
+
+/**
+ * How many competing releases to sample before settling on a group.
+ * This runs once per series and the winner is cached, so a wider sample
+ * costs a few extra requests on the first chapter and nothing afterwards.
+ * Solo Leveling ch.200 has 7 releases ranging from 15 to 89 pages - a
+ * narrow sample settles on a truncated one.
+ */
+const COMPLETENESS_SAMPLE = 6
+
+/**
+ * A preferred group's release is accepted when it is at least this fraction
+ * of the tallest sampled release. Competing rips of the same chapter land
+ * within a few percent of each other; a genuine truncation does not.
+ */
+const COMPLETENESS_TOLERANCE = 0.9
 
 export interface ImageProvider {
     id: string
@@ -101,7 +123,7 @@ const comickMirror: ImageProvider = {
         }
     },
 
-    async pages(ctx, { key, chap, lang, group }) {
+    async pages(ctx, { mangaId, key, chap, lang, group }) {
         const lookup = await ctx.fetchJson<MirrorChapterList>(
             new CKUrlBuilder(ctx.mirror)
                 .addPath('api').addPath('comics').addPath(key).addPath('chapter-list')
@@ -113,18 +135,93 @@ const comickMirror: ImageProvider = {
         const candidates = lookup?.data ?? []
         if (candidates.length === 0) return []
 
-        // Prefer the group official ComicK credited so translations stay
-        // consistent from one chapter to the next.
-        const preferred = candidates.find(row => {
+        const nameOf = (row: MirrorChapter): string => {
             const names = Array.isArray(row.group_name) ? row.group_name : [row.group_name]
-            return names.some(name => groupsMatch(name, group))
-        }) ?? candidates[0]!
+            return (names.find(Boolean) as string) ?? ''
+        }
 
-        const path = `${preferred.hid}-chapter-${preferred.chap ?? chap}-${preferred.lang || lang}`
-        const html = await ctx.fetchText(`${ctx.mirror}/comic/${key}/${path}`)
+        /**
+         * Returns the page URLs plus the total pixel height of the release.
+         *
+         * Height, not page count, is what measures completeness for long-strip
+         * manhwa: on Solo Leveling ch.200 the Asura release is 15 images and
+         * the Flame Scans release is 89, yet they are 167,721px and 164,924px
+         * respectively - the same chapter, sliced differently. Ranking by page
+         * count would wrongly discard the taller, fewer-image release.
+         */
+        const fetchRelease = async (row: MirrorChapter): Promise<{ urls: string[], height: number }> => {
+            const path = `${row.hid}-chapter-${row.chap ?? chap}-${row.lang || lang}`
+            const html = await ctx.fetchText(`${ctx.mirror}/comic/${key}/${path}`)
+            const data = parseJsonScript<{ chapter?: { images?: { url: string, h?: number }[] } }>(ctx.cheerio, html, '#sv-data')
+            const images = data?.chapter?.images ?? []
+            return {
+                urls: images.map(i => i?.url).filter((u): u is string => !!u),
+                height: images.reduce((sum, i) => sum + (Number(i?.h) || 0), 0)
+            }
+        }
 
-        const data = parseJsonScript<{ chapter?: { images?: { url: string }[] } }>(ctx.cheerio, html, '#sv-data')
-        return (data?.chapter?.images ?? []).map(i => i?.url).filter((u): u is string => !!u)
+        // Once a group has proven itself for this series, reuse it - one fetch
+        // per chapter, and the same translator all the way through.
+        const settled = await ctx.getGroupChoice(mangaId)
+        if (settled) {
+            const match = candidates.find(row => groupsMatch(nameOf(row), settled))
+            if (match) {
+                const release = await fetchRelease(match)
+                if (release.urls.length > 0) return release.urls
+            }
+        }
+
+        // Rank by position in the reader's preferred-group list, so "Asura
+        // first" actually means Asura first - not merely "some preferred
+        // group, whichever the mirror happened to list earliest".
+        const rankOf = (row: MirrorChapter): number => {
+            const name = nameOf(row)
+            for (let i = 0; i < ctx.preferredGroups.length; i++) {
+                if (groupsMatch(name, ctx.preferredGroups[i])) return i
+            }
+            return Number.MAX_SAFE_INTEGER
+        }
+
+        const isPreferred = (row: MirrorChapter): boolean => rankOf(row) !== Number.MAX_SAFE_INTEGER
+
+        // First read of this series: sample the competing releases, measure
+        // each, then settle on one and remember it.
+        const ordered = candidates
+            .map((row, index) => ({ row, index, rank: rankOf(row) }))
+            .sort((a, b) => a.rank !== b.rank ? a.rank - b.rank : a.index - b.index)
+            .map(entry => entry.row)
+            .slice(0, COMPLETENESS_SAMPLE)
+
+        const sampled: { row: MirrorChapter, urls: string[], height: number, preferred: boolean }[] = []
+
+        for (const row of ordered) {
+            try {
+                const release = await fetchRelease(row)
+                if (release.urls.length > 0) {
+                    sampled.push({ row, ...release, preferred: isPreferred(row) })
+                }
+            } catch {
+                // skip this release
+            }
+        }
+
+        if (sampled.length > 0) {
+            const tallest = Math.max(...sampled.map(s => s.height))
+
+            // A preferred group wins as long as it is not materially shorter
+            // than the best release - that filters genuine truncation while
+            // still respecting the reader's choice of scanlator.
+            const chosen = sampled.find(s => s.preferred && s.height >= tallest * COMPLETENESS_TOLERANCE)
+                ?? sampled.reduce((a, b) => (b.height > a.height ? b : a))
+
+            const name = nameOf(chosen.row)
+            if (name) await ctx.setGroupChoice(mangaId, name)
+            return chosen.urls
+        }
+
+        // Nothing sampled cleanly; fall back to the credited group.
+        const fallback = candidates.find(row => groupsMatch(nameOf(row), group)) ?? candidates[0]!
+        return (await fetchRelease(fallback)).urls
     }
 }
 

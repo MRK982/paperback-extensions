@@ -15,6 +15,7 @@ import {
     CK_DEMOGRAPHICS,
     coverUrl,
     encodeChapterId,
+    groupsMatch,
     mapStatus,
     monthsSince,
     stripHtml
@@ -144,42 +145,82 @@ export function parseComicDetails(response: CKComicResponse, showAltTitles: bool
  */
 export function parseOfficialChapters(
     items: CKChapterItem[],
-    language: string
+    language: string,
+    preferredGroups: string[] = []
 ): Chapter[] {
     const chapters: Chapter[] = []
     const seen = new Set<string>()
     let sortingIndex = 0
 
+    // Rank a release by how far up the preferred-group list its group sits.
+    const rank = (item: CKChapterItem): number => {
+        if (preferredGroups.length === 0) return 0
+        const names = [
+            item.md_chapters_groups?.[0]?.md_groups?.title,
+            ...(Array.isArray(item.group_name) ? item.group_name : [])
+        ].filter(Boolean) as string[]
+
+        for (let i = 0; i < preferredGroups.length; i++) {
+            if (names.some(n => groupsMatch(n, preferredGroups[i]))) return i
+        }
+        return preferredGroups.length + 1
+    }
+
+    // Choose the best release per chapter number WITHOUT reordering the list:
+    // sorting globally by group would scramble chapter order. Ties keep the
+    // earlier (newer) entry, matching ComicK's own ordering.
+    const bestPerChapter = new Map<string, CKChapterItem>()
+    const bestRank = new Map<string, number>()
+
+    const keyOf = (item: CKChapterItem): string => {
+        const n = Number(item.chap ?? 0)
+        return isNaN(n) ? `raw:${item.chap ?? item.hid}` : `ch:${n}`
+    }
+
     for (const item of items) {
         if (!item?.hid) continue
         if (item.lang && item.lang !== language) continue
 
-        const chapNum = Number(item.chap ?? 0)
-        const volume = Number(item.vol ?? 0)
+        const key = keyOf(item)
+        const r = rank(item)
+        if (!bestPerChapter.has(key) || r < (bestRank.get(key) ?? Infinity)) {
+            bestPerChapter.set(key, item)
+            bestRank.set(key, r)
+        }
+    }
+
+    for (const item of items) {
+        if (!item?.hid) continue
+        if (item.lang && item.lang !== language) continue
 
         // Deliberately keyed on chapter number ALONE, not volume+chapter.
-        // The mirror files the same chapter under several different volume
-        // values (Solo Leveling ch.200 appears 7 times), so including volume
-        // in the key lets every duplicate through and inflates the list.
-        const identifier = isNaN(chapNum) ? `raw:${item.chap ?? item.hid}` : `ch:${chapNum}`
+        // The same chapter is filed under several different volume values
+        // (Solo Leveling ch.200 appears 7 times), so including volume in the
+        // key lets every duplicate through and inflates the list.
+        const identifier = keyOf(item)
         if (seen.has(identifier)) continue
         seen.add(identifier)
 
-        // Prefer the richer md_chapters_groups title, falling back to group_name.
-        const groupTitle = item.md_chapters_groups?.[0]?.md_groups?.title
-        const group = groupTitle
-            ?? (Array.isArray(item.group_name) ? item.group_name.filter(Boolean).join(', ') : '')
+        // Emit the best release for this chapter, in this chapter's position.
+        const chosen = bestPerChapter.get(identifier) ?? item
+        const chapNum = Number(chosen.chap ?? 0)
+        const volume = Number(chosen.vol ?? 0)
 
-        const published = item.publish_at ?? item.created_at
+        // Prefer the richer md_chapters_groups title, falling back to group_name.
+        const groupTitle = chosen.md_chapters_groups?.[0]?.md_groups?.title
+        const group = groupTitle
+            ?? (Array.isArray(chosen.group_name) ? chosen.group_name.filter(Boolean).join(', ') : '')
+
+        const published = chosen.publish_at ?? chosen.created_at
         const parsed = published ? new Date(published) : undefined
         const time = parsed && !isNaN(parsed.getTime()) ? parsed : new Date()
 
         chapters.push(App.createChapter({
-            id: encodeChapterId(item.chap ?? String(chapNum), item.lang || language, group),
-            name: item.title?.trim() ? item.title.trim() : '',
+            id: encodeChapterId(chosen.chap ?? String(chapNum), chosen.lang || language, group),
+            name: chosen.title?.trim() ? chosen.title.trim() : '',
             chapNum: isNaN(chapNum) ? 0 : chapNum,
             volume: isNaN(volume) ? 0 : volume,
-            langCode: item.lang || language,
+            langCode: chosen.lang || language,
             group,
             time,
             sortingIndex
