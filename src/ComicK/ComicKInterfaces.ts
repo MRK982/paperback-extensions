@@ -1,0 +1,174 @@
+/* Shapes verified against live responses from api.comick.dev (official)
+ * and the mirror used for page images. Fields the source does not read
+ * are omitted even where they exist. */
+
+/* ------------------------------------------------------------------ *
+ * Official ComicK - api.comick.dev
+ * ------------------------------------------------------------------ */
+
+export interface CKCover {
+    b2key?: string
+    w?: number
+    h?: number
+}
+
+export interface CKTitle {
+    title: string
+    lang?: string
+    is_default?: boolean
+}
+
+/** Row shape from /v1.0/search */
+export interface CKSearchItem {
+    hid: string
+    slug: string
+    title: string
+    desc?: string
+    status?: number
+    last_chapter?: number | null
+    translation_completed?: boolean
+    content_rating?: string
+    demographic?: number | null
+    country?: string
+    year?: number | null
+    rating?: string | null
+    bayesian_rating?: string | null
+    user_follow_count?: number
+    uploaded_at?: string | null
+    genres?: number[]
+    md_covers?: CKCover[]
+    md_titles?: CKTitle[]
+}
+
+export interface CKRecommendation {
+    up?: number
+    down?: number
+    total?: number
+    relates?: {
+        hid: string
+        slug: string
+        title: string
+        country?: string
+        content_rating?: string
+        bayesian_rating?: string | null
+        user_follow_count?: number
+        md_covers?: CKCover[]
+    }
+}
+
+export interface CKRelate {
+    relate_to?: {
+        hid?: string
+        slug: string
+        title: string
+        md_covers?: CKCover[]
+    }
+}
+
+/** /comic/{hid} */
+export interface CKComicResponse {
+    comic: {
+        hid: string
+        slug: string
+        title: string
+        country?: string
+        status: number
+        translation_completed?: boolean
+        last_chapter?: number | null
+        chapter_count?: number | null
+        year?: number | null
+        desc?: string
+        content_rating?: string
+        demographic?: number | null
+        bayesian_rating?: string | null
+        rating_count?: number
+        user_follow_count?: number
+        md_titles?: CKTitle[]
+        md_covers?: CKCover[]
+        md_comic_md_genres?: { md_genres?: { name?: string, slug?: string, group?: string } }[]
+        recommendations?: CKRecommendation[]
+        relate_from?: CKRelate[]
+    }
+    authors?: { name: string, slug?: string }[]
+    artists?: { name: string, slug?: string }[]
+    demographic?: string | null
+    langList?: string[]
+}
+
+/** Row from /comic/{hid}/chapters - the authoritative chapter list. */
+export interface CKChapterItem {
+    hid: string
+    chap: string | null
+    title: string | null
+    vol: string | null
+    lang: string
+    publish_at?: string | null
+    created_at?: string | null
+    group_name?: string[] | null
+    md_chapters_groups?: { md_groups?: { title?: string, slug?: string } }[]
+}
+
+export interface CKChapterList {
+    chapters?: CKChapterItem[]
+    total?: number
+    limit?: number
+}
+
+/** Static taxonomy shipped in external/genres.json, built from /genre/ */
+export interface CKGenre {
+    slug: string
+    name: string
+    group: string
+    count: number
+}
+
+/* ------------------------------------------------------------------ *
+ * Mirror - page images only
+ * ------------------------------------------------------------------ */
+
+export interface MirrorChapter {
+    hid: string
+    chap: string | null
+    title: string | null
+    vol: string | null
+    lang: string
+    publish_at?: string | null
+    created_at?: string | null
+    group_name?: string[] | string | null
+}
+
+export interface MirrorChapterList {
+    data?: MirrorChapter[]
+    pagination?: {
+        current_page?: number
+        per_page?: number
+        last_page?: number
+        total?: number
+    }
+}
+
+export interface MirrorSearchItem {
+    slug: string
+    title: string
+    default_thumbnail?: string
+}
+
+export interface MirrorSearchResponse {
+    data?: MirrorSearchItem[]
+}
+
+/** Embedded in the mirror's reader page as <script id="sv-data"> */
+export interface MirrorPageList {
+    chapter?: {
+        images?: { url: string, w?: number, h?: number }[]
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * Paging
+ * ------------------------------------------------------------------ */
+
+export interface RequestMetadata {
+    page?: number
+    collected?: string[]
+}

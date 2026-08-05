@@ -1,0 +1,782 @@
+[
+ {
+  "slug": "ecchi",
+  "name": "Ecchi",
+  "group": "Content",
+  "count": 22677
+ },
+ {
+  "slug": "gore",
+  "name": "Gore",
+  "group": "Content",
+  "count": 4266
+ },
+ {
+  "slug": "sexual-violence",
+  "name": "Sexual Violence",
+  "group": "Content",
+  "count": 3695
+ },
+ {
+  "slug": "smut",
+  "name": "Smut",
+  "group": "Content",
+  "count": 682
+ },
+ {
+  "slug": "josei",
+  "name": "Josei",
+  "group": "Demographic",
+  "count": 292
+ },
+ {
+  "slug": "kids",
+  "name": "Kids",
+  "group": "Demographic",
+  "count": 7064
+ },
+ {
+  "slug": "seinen",
+  "name": "Seinen",
+  "group": "Demographic",
+  "count": 1295
+ },
+ {
+  "slug": "shoujo",
+  "name": "Shoujo",
+  "group": "Demographic",
+  "count": 583
+ },
+ {
+  "slug": "shounen",
+  "name": "Shounen",
+  "group": "Demographic",
+  "count": 2261
+ },
+ {
+  "slug": "4-koma",
+  "name": "4-Koma",
+  "group": "Format",
+  "count": 2317
+ },
+ {
+  "slug": "adaptation",
+  "name": "Adaptation",
+  "group": "Format",
+  "count": 11330
+ },
+ {
+  "slug": "anthology",
+  "name": "Anthology",
+  "group": "Format",
+  "count": 3142
+ },
+ {
+  "slug": "award-winning",
+  "name": "Award Winning",
+  "group": "Format",
+  "count": 1449
+ },
+ {
+  "slug": "doujinshi",
+  "name": "Doujinshi",
+  "group": "Format",
+  "count": 11759
+ },
+ {
+  "slug": "fan-colored",
+  "name": "Fan Colored",
+  "group": "Format",
+  "count": 187
+ },
+ {
+  "slug": "full-color",
+  "name": "Full Color",
+  "group": "Format",
+  "count": 17373
+ },
+ {
+  "slug": "long-strip",
+  "name": "Long Strip",
+  "group": "Format",
+  "count": 18385
+ },
+ {
+  "slug": "official-colored",
+  "name": "Official Colored",
+  "group": "Format",
+  "count": 416
+ },
+ {
+  "slug": "oneshot",
+  "name": "Oneshot",
+  "group": "Format",
+  "count": 19253
+ },
+ {
+  "slug": "user-created",
+  "name": "User Created",
+  "group": "Format",
+  "count": 1785
+ },
+ {
+  "slug": "web-comic",
+  "name": "Web Comic",
+  "group": "Format",
+  "count": 17825
+ },
+ {
+  "slug": "action",
+  "name": "Action",
+  "group": "Genre",
+  "count": 26168
+ },
+ {
+  "slug": "adult",
+  "name": "Adult",
+  "group": "Genre",
+  "count": 785
+ },
+ {
+  "slug": "adventure",
+  "name": "Adventure",
+  "group": "Genre",
+  "count": 16717
+ },
+ {
+  "slug": "avant-garde",
+  "name": "Avant Garde",
+  "group": "Genre",
+  "count": 1127
+ },
+ {
+  "slug": "boys-love",
+  "name": "Boys Love",
+  "group": "Genre",
+  "count": 186
+ },
+ {
+  "slug": "comedy",
+  "name": "Comedy",
+  "group": "Genre",
+  "count": 45872
+ },
+ {
+  "slug": "crime",
+  "name": "Crime",
+  "group": "Genre",
+  "count": 2382
+ },
+ {
+  "slug": "drama",
+  "name": "Drama",
+  "group": "Genre",
+  "count": 39049
+ },
+ {
+  "slug": "erotica",
+  "name": "Erotica",
+  "group": "Genre",
+  "count": 86
+ },
+ {
+  "slug": "fantasy",
+  "name": "Fantasy",
+  "group": "Genre",
+  "count": 31843
+ },
+ {
+  "slug": "gender-bender",
+  "name": "Gender Bender",
+  "group": "Genre",
+  "count": 35
+ },
+ {
+  "slug": "girls-love",
+  "name": "Girls Love",
+  "group": "Genre",
+  "count": 105
+ },
+ {
+  "slug": "gourmet",
+  "name": "Gourmet",
+  "group": "Genre",
+  "count": 267
+ },
+ {
+  "slug": "hentai",
+  "name": "Hentai",
+  "group": "Genre",
+  "count": 20
+ },
+ {
+  "slug": "historical",
+  "name": "Historical",
+  "group": "Genre",
+  "count": 8747
+ },
+ {
+  "slug": "horror",
+  "name": "Horror",
+  "group": "Genre",
+  "count": 5590
+ },
+ {
+  "slug": "isekai",
+  "name": "Isekai",
+  "group": "Genre",
+  "count": 4919
+ },
+ {
+  "slug": "magical-girls",
+  "name": "Magical Girls",
+  "group": "Genre",
+  "count": 665
+ },
+ {
+  "slug": "mature",
+  "name": "Mature",
+  "group": "Genre",
+  "count": 428
+ },
+ {
+  "slug": "mecha",
+  "name": "Mecha",
+  "group": "Genre",
+  "count": 3051
+ },
+ {
+  "slug": "medical",
+  "name": "Medical",
+  "group": "Genre",
+  "count": 737
+ },
+ {
+  "slug": "mystery",
+  "name": "Mystery",
+  "group": "Genre",
+  "count": 8673
+ },
+ {
+  "slug": "philosophical",
+  "name": "Philosophical",
+  "group": "Genre",
+  "count": 1558
+ },
+ {
+  "slug": "psychological",
+  "name": "Psychological",
+  "group": "Genre",
+  "count": 8137
+ },
+ {
+  "slug": "romance",
+  "name": "Romance",
+  "group": "Genre",
+  "count": 46634
+ },
+ {
+  "slug": "sci-fi",
+  "name": "Sci-Fi",
+  "group": "Genre",
+  "count": 9255
+ },
+ {
+  "slug": "shoujo-ai",
+  "name": "Shoujo Ai",
+  "group": "Genre",
+  "count": 25
+ },
+ {
+  "slug": "shounen-ai",
+  "name": "Shounen Ai",
+  "group": "Genre",
+  "count": 74
+ },
+ {
+  "slug": "slice-of-life",
+  "name": "Slice of Life",
+  "group": "Genre",
+  "count": 26234
+ },
+ {
+  "slug": "sports",
+  "name": "Sports",
+  "group": "Genre",
+  "count": 4188
+ },
+ {
+  "slug": "superhero",
+  "name": "Superhero",
+  "group": "Genre",
+  "count": 676
+ },
+ {
+  "slug": "suspense",
+  "name": "Suspense",
+  "group": "Genre",
+  "count": 457
+ },
+ {
+  "slug": "thriller",
+  "name": "Thriller",
+  "group": "Genre",
+  "count": 3462
+ },
+ {
+  "slug": "tragedy",
+  "name": "Tragedy",
+  "group": "Genre",
+  "count": 5866
+ },
+ {
+  "slug": "wuxia",
+  "name": "Wuxia",
+  "group": "Genre",
+  "count": 690
+ },
+ {
+  "slug": "yaoi",
+  "name": "Yaoi",
+  "group": "Genre",
+  "count": 13502
+ },
+ {
+  "slug": "yuri",
+  "name": "Yuri",
+  "group": "Genre",
+  "count": 6791
+ },
+ {
+  "slug": "adult-cast",
+  "name": "Adult Cast",
+  "group": "Theme",
+  "count": 769
+ },
+ {
+  "slug": "aliens",
+  "name": "Aliens",
+  "group": "Theme",
+  "count": 1408
+ },
+ {
+  "slug": "animals",
+  "name": "Animals",
+  "group": "Theme",
+  "count": 4226
+ },
+ {
+  "slug": "anthropomorphic",
+  "name": "Anthropomorphic",
+  "group": "Theme",
+  "count": 1371
+ },
+ {
+  "slug": "cgdct",
+  "name": "CGDCT",
+  "group": "Theme",
+  "count": 255
+ },
+ {
+  "slug": "childcare",
+  "name": "Childcare",
+  "group": "Theme",
+  "count": 75
+ },
+ {
+  "slug": "combat-sports",
+  "name": "Combat Sports",
+  "group": "Theme",
+  "count": 105
+ },
+ {
+  "slug": "cooking",
+  "name": "Cooking",
+  "group": "Theme",
+  "count": 1694
+ },
+ {
+  "slug": "crossdressing",
+  "name": "Crossdressing",
+  "group": "Theme",
+  "count": 2048
+ },
+ {
+  "slug": "delinquents",
+  "name": "Delinquents",
+  "group": "Theme",
+  "count": 2085
+ },
+ {
+  "slug": "demons",
+  "name": "Demons",
+  "group": "Theme",
+  "count": 3768
+ },
+ {
+  "slug": "detective",
+  "name": "Detective",
+  "group": "Theme",
+  "count": 252
+ },
+ {
+  "slug": "educational",
+  "name": "Educational",
+  "group": "Theme",
+  "count": 367
+ },
+ {
+  "slug": "gag-humor",
+  "name": "Gag Humor",
+  "group": "Theme",
+  "count": 314
+ },
+ {
+  "slug": "genderswap",
+  "name": "Genderswap",
+  "group": "Theme",
+  "count": 1262
+ },
+ {
+  "slug": "ghosts",
+  "name": "Ghosts",
+  "group": "Theme",
+  "count": 1729
+ },
+ {
+  "slug": "gyaru",
+  "name": "Gyaru",
+  "group": "Theme",
+  "count": 860
+ },
+ {
+  "slug": "harem",
+  "name": "Harem",
+  "group": "Theme",
+  "count": 4032
+ },
+ {
+  "slug": "high-stakes-game",
+  "name": "High Stakes Game",
+  "group": "Theme",
+  "count": 57
+ },
+ {
+  "slug": "idols-female",
+  "name": "Idols (Female)",
+  "group": "Theme",
+  "count": 441
+ },
+ {
+  "slug": "idols-male",
+  "name": "Idols (Male)",
+  "group": "Theme",
+  "count": 180
+ },
+ {
+  "slug": "incest",
+  "name": "Incest",
+  "group": "Theme",
+  "count": 1480
+ },
+ {
+  "slug": "iyashikei",
+  "name": "Iyashikei",
+  "group": "Theme",
+  "count": 187
+ },
+ {
+  "slug": "loli",
+  "name": "Loli",
+  "group": "Theme",
+  "count": 1583
+ },
+ {
+  "slug": "love-polygon",
+  "name": "Love Polygon",
+  "group": "Theme",
+  "count": 106
+ },
+ {
+  "slug": "love-status-quo",
+  "name": "Love Status Quo",
+  "group": "Theme",
+  "count": 44
+ },
+ {
+  "slug": "mafia",
+  "name": "Mafia",
+  "group": "Theme",
+  "count": 1133
+ },
+ {
+  "slug": "magic",
+  "name": "Magic",
+  "group": "Theme",
+  "count": 6490
+ },
+ {
+  "slug": "magical-sex-shift",
+  "name": "Magical Sex Shift",
+  "group": "Theme",
+  "count": 31
+ },
+ {
+  "slug": "mahjong",
+  "name": "Mahjong",
+  "group": "Theme",
+  "count": 18
+ },
+ {
+  "slug": "mahou-shoujo",
+  "name": "Mahou Shoujo",
+  "group": "Theme",
+  "count": 361
+ },
+ {
+  "slug": "martial-arts",
+  "name": "Martial Arts",
+  "group": "Theme",
+  "count": 4947
+ },
+ {
+  "slug": "military",
+  "name": "Military",
+  "group": "Theme",
+  "count": 3357
+ },
+ {
+  "slug": "monster-girls",
+  "name": "Monster Girls",
+  "group": "Theme",
+  "count": 2022
+ },
+ {
+  "slug": "monsters",
+  "name": "Monsters",
+  "group": "Theme",
+  "count": 5427
+ },
+ {
+  "slug": "music",
+  "name": "Music",
+  "group": "Theme",
+  "count": 7021
+ },
+ {
+  "slug": "mythology",
+  "name": "Mythology",
+  "group": "Theme",
+  "count": 516
+ },
+ {
+  "slug": "ninja",
+  "name": "Ninja",
+  "group": "Theme",
+  "count": 628
+ },
+ {
+  "slug": "office-workers",
+  "name": "Office Workers",
+  "group": "Theme",
+  "count": 3219
+ },
+ {
+  "slug": "organized-crime",
+  "name": "Organized Crime",
+  "group": "Theme",
+  "count": 113
+ },
+ {
+  "slug": "otaku-culture",
+  "name": "Otaku Culture",
+  "group": "Theme",
+  "count": 104
+ },
+ {
+  "slug": "parody",
+  "name": "Parody",
+  "group": "Theme",
+  "count": 809
+ },
+ {
+  "slug": "performing-arts",
+  "name": "Performing Arts",
+  "group": "Theme",
+  "count": 161
+ },
+ {
+  "slug": "pets",
+  "name": "Pets",
+  "group": "Theme",
+  "count": 155
+ },
+ {
+  "slug": "police",
+  "name": "Police",
+  "group": "Theme",
+  "count": 1403
+ },
+ {
+  "slug": "post-apocalyptic",
+  "name": "Post-Apocalyptic",
+  "group": "Theme",
+  "count": 1050
+ },
+ {
+  "slug": "racing",
+  "name": "Racing",
+  "group": "Theme",
+  "count": 231
+ },
+ {
+  "slug": "reincarnation",
+  "name": "Reincarnation",
+  "group": "Theme",
+  "count": 3920
+ },
+ {
+  "slug": "reverse-harem",
+  "name": "Reverse Harem",
+  "group": "Theme",
+  "count": 779
+ },
+ {
+  "slug": "samurai",
+  "name": "Samurai",
+  "group": "Theme",
+  "count": 1294
+ },
+ {
+  "slug": "school",
+  "name": "School",
+  "group": "Theme",
+  "count": 2170
+ },
+ {
+  "slug": "school-life",
+  "name": "School Life",
+  "group": "Theme",
+  "count": 20604
+ },
+ {
+  "slug": "shota",
+  "name": "Shota",
+  "group": "Theme",
+  "count": 1014
+ },
+ {
+  "slug": "showbiz",
+  "name": "Showbiz",
+  "group": "Theme",
+  "count": 50
+ },
+ {
+  "slug": "space",
+  "name": "Space",
+  "group": "Theme",
+  "count": 678
+ },
+ {
+  "slug": "strategy-game",
+  "name": "Strategy Game",
+  "group": "Theme",
+  "count": 359
+ },
+ {
+  "slug": "super-power",
+  "name": "Super Power",
+  "group": "Theme",
+  "count": 728
+ },
+ {
+  "slug": "supernatural",
+  "name": "Supernatural",
+  "group": "Theme",
+  "count": 16507
+ },
+ {
+  "slug": "survival",
+  "name": "Survival",
+  "group": "Theme",
+  "count": 2935
+ },
+ {
+  "slug": "team-sports",
+  "name": "Team Sports",
+  "group": "Theme",
+  "count": 319
+ },
+ {
+  "slug": "time-travel",
+  "name": "Time Travel",
+  "group": "Theme",
+  "count": 1851
+ },
+ {
+  "slug": "traditional-games",
+  "name": "Traditional Games",
+  "group": "Theme",
+  "count": 466
+ },
+ {
+  "slug": "urban-fantasy",
+  "name": "Urban Fantasy",
+  "group": "Theme",
+  "count": 223
+ },
+ {
+  "slug": "vampire",
+  "name": "Vampire",
+  "group": "Theme",
+  "count": 178
+ },
+ {
+  "slug": "vampires",
+  "name": "Vampires",
+  "group": "Theme",
+  "count": 1149
+ },
+ {
+  "slug": "video-game",
+  "name": "Video Game",
+  "group": "Theme",
+  "count": 186
+ },
+ {
+  "slug": "video-games",
+  "name": "Video Games",
+  "group": "Theme",
+  "count": 2092
+ },
+ {
+  "slug": "villainess",
+  "name": "Villainess",
+  "group": "Theme",
+  "count": 1037
+ },
+ {
+  "slug": "virtual-reality",
+  "name": "Virtual Reality",
+  "group": "Theme",
+  "count": 370
+ },
+ {
+  "slug": "visual-arts",
+  "name": "Visual Arts",
+  "group": "Theme",
+  "count": 100
+ },
+ {
+  "slug": "workplace",
+  "name": "Workplace",
+  "group": "Theme",
+  "count": 237
+ },
+ {
+  "slug": "zombies",
+  "name": "Zombies",
+  "group": "Theme",
+  "count": 551
+ }
+]

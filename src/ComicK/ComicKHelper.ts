@@ -1,0 +1,206 @@
+/* ------------------------------------------------------------------ *
+ * Hosts
+ *
+ * Official ComicK (comick.dev) is the sole authority for catalogue,
+ * filtering, tags, ratings and recommendations - per comick.statuspage.io
+ * it is the only official domain. It stopped serving chapter images when
+ * it became a tracking/wiki site, so page images (and only page images)
+ * are transported through a mirror.
+ * ------------------------------------------------------------------ */
+
+export const CK_API = 'https://api.comick.dev'
+export const CK_SITE = 'https://comick.dev'
+export const CK_COVERS = 'https://meo.comick.pictures'
+
+export const CK_MIRRORS = [
+    'https://comick.live',
+    'https://comick.art'
+]
+
+/**
+ * ComicK expects repeated plain query keys (genres=a&genres=b).
+ * Verified against the live API: the bracketed `genres[]=a` form that
+ * Paperback's stock URLBuilder emits is silently ignored, as are numeric
+ * genre ids - slugs only.
+ */
+export class CKUrlBuilder {
+    private parameters: [string, string][] = []
+    private pathComponents: string[] = []
+    private baseUrl: string
+
+    constructor(baseUrl: string) {
+        this.baseUrl = baseUrl.replace(/\/+$/, '')
+    }
+
+    addPath(component: string | number): CKUrlBuilder {
+        this.pathComponents.push(String(component).replace(/^\/+|\/+$/g, ''))
+        return this
+    }
+
+    addQuery(key: string, value: unknown): CKUrlBuilder {
+        if (value === undefined || value === null || value === '') return this
+
+        if (Array.isArray(value)) {
+            for (const item of value) {
+                if (item === undefined || item === null || item === '') continue
+                this.parameters.push([key, String(item)])
+            }
+            return this
+        }
+
+        this.parameters.push([key, String(value)])
+        return this
+    }
+
+    build(): string {
+        let url = this.baseUrl
+        if (this.pathComponents.length > 0) url += '/' + this.pathComponents.join('/')
+
+        if (this.parameters.length > 0) {
+            url += '?' + this.parameters
+                .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+                .join('&')
+        }
+
+        return url
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * Value maps
+ * ------------------------------------------------------------------ */
+
+export const CK_STATUS: Record<number, string> = {
+    1: 'Ongoing',
+    2: 'Completed',
+    3: 'Cancelled',
+    4: 'Hiatus'
+}
+
+export const CK_DEMOGRAPHICS: Record<string, string> = {
+    '1': 'Shounen',
+    '2': 'Josei',
+    '3': 'Seinen',
+    '4': 'Shoujo'
+}
+
+export const CK_COUNTRIES: Record<string, string> = {
+    cn: 'Manhua (CN)',
+    kr: 'Manhwa (KR)',
+    jp: 'Manga (JP)'
+}
+
+export const CK_CONTENT_RATINGS: Record<string, string> = {
+    safe: 'Safe',
+    suggestive: 'Suggestive',
+    erotica: 'Erotica',
+    pornographic: 'Pornographic'
+}
+
+/** Verified enum, returned by the API itself on an invalid value. */
+export const CK_SORTS: Record<string, string> = {
+    user_follow_count: 'Most Followed',
+    follow: 'Trending Follows',
+    view: 'Most Viewed',
+    rating: 'Highest Rated',
+    average_rating: 'Best Average Rating',
+    uploaded: 'Recently Updated',
+    created_at: 'Newly Added'
+}
+
+export function mapStatus(status: number, translationCompleted?: boolean): string {
+    if (status === 2) return translationCompleted === false ? 'Publishing Finished' : 'Completed'
+    return CK_STATUS[status] ?? 'Unknown'
+}
+
+export function coverUrl(b2key: string | undefined | null): string {
+    if (!b2key) return ''
+    if (b2key.startsWith('http')) return b2key
+    return `${CK_COVERS}/${b2key}`
+}
+
+/* ------------------------------------------------------------------ *
+ * Chapter identity
+ *
+ * The chapter list comes from official ComicK, whose chapter ids do not
+ * exist on the mirror. The id therefore carries what is needed to look
+ * the chapter up on the mirror at read time (chapter number + language),
+ * plus the scanlation group so the same group's release is preferred
+ * when several have published the same chapter.
+ * ------------------------------------------------------------------ */
+
+export function encodeChapterId(chap: string, lang: string, group: string): string {
+    return [chap, lang, group.replace(/\|/g, '/')].join('|')
+}
+
+export function decodeChapterId(chapterId: string): {
+    chap: string
+    lang: string
+    group: string
+} {
+    const [chap = '', lang = 'en', ...rest] = chapterId.split('|')
+    return { chap, lang, group: rest.join('|') }
+}
+
+/**
+ * Group names differ in spelling between official ComicK and the mirror
+ * ("asurascans" vs "Asura", "Flame Scans" vs "flamecomics"), so matching
+ * is done on a squashed alphanumeric prefix rather than equality.
+ */
+export function groupKey(name: string | undefined | null): string {
+    return (name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+export function groupsMatch(a: string | undefined | null, b: string | undefined | null): boolean {
+    const x = groupKey(a)
+    const y = groupKey(b)
+    if (!x || !y) return false
+    return x === y || x.startsWith(y) || y.startsWith(x)
+}
+
+/* ------------------------------------------------------------------ *
+ * Misc
+ * ------------------------------------------------------------------ */
+
+export function stripHtml(input: string | undefined | null): string {
+    if (!input) return ''
+    return input
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/p>/gi, '\n\n')
+        .replace(/<[^>]+>/g, '')
+        .replace(/\[\/?[a-z]+\]/gi, '')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#0?39;/g, '\'')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+}
+
+/** Months since an ISO timestamp; Infinity when absent. */
+export function monthsSince(iso: string | undefined | null): number {
+    if (!iso) return Infinity
+    const then = new Date(iso).getTime()
+    if (isNaN(then)) return Infinity
+    return (Date.now() - then) / (1000 * 60 * 60 * 24 * 30.44)
+}
+
+export function parseJsonScript<T>(cheerio: any, html: string, selector: string): T {
+    const $ = cheerio.load(html)
+    const raw = $(selector).html() ?? $(selector).text()
+    if (!raw || raw.trim().length === 0) {
+        throw new Error(`Could not read embedded data ("${selector}"). The mirror layout may have changed, or a Cloudflare challenge was returned instead of the page.`)
+    }
+    return JSON.parse(raw) as T
+}
+
+export function slugify(title: string): string {
+    return title
+        .toLowerCase()
+        .replace(/['']/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+}
