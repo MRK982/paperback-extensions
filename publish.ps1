@@ -13,7 +13,10 @@ param(
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-$remoteUrl = "https://github.com/$User/$Repo.git"
+# The username is embedded deliberately. Without it, Git Credential Manager
+# reuses whatever GitHub account Windows has cached - which may not be the one
+# that owns this repo, and the push fails with a 403 that names the wrong user.
+$remoteUrl = "https://$User@github.com/$User/$Repo.git"
 
 Write-Host ""
 Write-Host "Publishing to $remoteUrl" -ForegroundColor Cyan
