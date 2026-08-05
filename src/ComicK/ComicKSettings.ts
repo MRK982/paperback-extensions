@@ -293,14 +293,14 @@ export function sourceSettings(stateManager: SourceStateManager) {
                 App.createDUISection({
                     id: 'taste',
                     header: 'Your Taste',
-                    footer: 'Origin drives the dedicated Discover shelf. By default the group covering the MOST chapters of a series wins, so a read does not switch translator partway through; your preferred groups only break near-ties. Turn on "My groups beat coverage" to force your list even when it means gaps.',
+                    footer: 'Origin filters EVERY Discover shelf, not just one - set it to Manhwa and trending, latest and completed rows all stay manhwa. By default the group covering the MOST chapters of a series wins, so a read does not switch translator partway through; your preferred groups only break near-ties. Turn on "My groups beat coverage" to force your list even when it means gaps.',
                     isHidden: false,
                     rows: async () => [
                         App.createDUISelect({
                             id: 'preferred_origin',
                             label: 'Preferred origin',
-                            options: ['kr', 'cn', 'jp'],
-                            labelResolver: async (option) => CK_COUNTRIES[option] ?? option,
+                            options: ['kr', 'cn', 'jp', 'all'],
+                            labelResolver: async (option) => option === 'all' ? 'Everything' : (CK_COUNTRIES[option] ?? option),
                             value: App.createDUIBinding({
                                 get: async () => [await getPreferredOrigin(stateManager)],
                                 set: async (newValue) => { await stateManager.store('preferred_origin', Array.isArray(newValue) ? newValue[0] : newValue) }

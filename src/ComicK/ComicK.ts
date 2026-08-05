@@ -92,7 +92,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '1.0.0',
+    version: '1.1.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -137,7 +137,8 @@ interface ShelfContext {
 const ORIGIN_LABEL: Record<string, string> = {
     kr: 'Manhwa',
     cn: 'Manhua',
-    jp: 'Manga'
+    jp: 'Manga',
+    all: 'Series'
 }
 
 interface Shelf {
@@ -152,33 +153,36 @@ interface Shelf {
 const SHELVES: Shelf[] = [
     {
         id: 'trend_week',
-        title: 'Trending This Week',
+        title: 'Trending This Month',
         type: HomeSectionType.featured,
         paged: true,
         url: (page, ctx) => search()
-            .addQuery('time', 7).addQuery('sort', 'view')
+            .addQuery('time', 30).addQuery('sort', 'view')
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
             .addQuery('content_rating', ctx.ratings)
             .addQuery('page', page).build()
     },
     {
         id: 'trend_month',
-        title: 'Trending This Month',
+        title: 'Trending - Last 3 Months',
         type: HomeSectionType.singleRowNormal,
         paged: true,
         url: (page, ctx) => search()
-            .addQuery('time', 30).addQuery('sort', 'view')
+            .addQuery('time', 90).addQuery('sort', 'view')
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
             .addQuery('content_rating', ctx.ratings)
             .addQuery('page', page).build()
     },
     {
         id: 'trend_halfyear',
-        title: 'Trending - Last 6 Months',
+        title: 'Trending This Year',
         type: HomeSectionType.singleRowNormal,
         paged: true,
         url: (page, ctx) => search()
-            .addQuery('time', 180).addQuery('sort', 'view')
+            .addQuery('time', 365).addQuery('sort', 'view')
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
             .addQuery('content_rating', ctx.ratings)
             .addQuery('page', page).build()
@@ -195,7 +199,7 @@ const SHELVES: Shelf[] = [
         type: HomeSectionType.singleRowNormal,
         paged: true,
         url: (page, ctx) => search()
-            .addQuery('country', ctx.origin)
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', Math.max(100, ctx.minChapters))
             .addQuery('sort', 'rating')
             .addQuery('content_rating', ctx.ratings)
@@ -208,6 +212,7 @@ const SHELVES: Shelf[] = [
         paged: true,
         url: (page, ctx) => search()
             .addQuery('status', 2).addQuery('completed', 'true')
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', Math.max(200, ctx.minChapters))
             .addQuery('sort', 'user_follow_count')
             .addQuery('content_rating', ctx.ratings)
@@ -220,6 +225,7 @@ const SHELVES: Shelf[] = [
         paged: true,
         url: (page, ctx) => search()
             .addQuery('from', new Date().getFullYear() - 2)
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', Math.max(40, ctx.minChapters))
             .addQuery('sort', 'follow')
             .addQuery('content_rating', ctx.ratings)
@@ -232,6 +238,7 @@ const SHELVES: Shelf[] = [
         paged: true,
         url: (page, ctx) => search()
             .addQuery('sort', 'uploaded')
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
             .addQuery('content_rating', ctx.ratings)
             .addQuery('page', page).build()
