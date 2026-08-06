@@ -54,7 +54,7 @@ export interface PageParams {
  * Solo Leveling ch.200 has 7 releases ranging from 15 to 89 pages - a
  * narrow sample settles on a truncated one.
  */
-const COMPLETENESS_SAMPLE = 6
+const COMPLETENESS_SAMPLE = 8
 
 /**
  * A preferred group's release is accepted when it is at least this fraction
@@ -62,6 +62,19 @@ const COMPLETENESS_SAMPLE = 6
  * within a few percent of each other; a genuine truncation does not.
  */
 const COMPLETENESS_TOLERANCE = 0.9
+
+/**
+ * How much more fragmented a preferred group's release may be before it is
+ * passed over for a leaner one.
+ *
+ * The image host rejects CONCURRENT requests, not frequent ones: fetching a
+ * chapter's images sequentially succeeds 25/25, while 16 at once fails 59/60.
+ * Paperback controls that concurrency, not the extension, so the only lever
+ * is how many images a chapter is split into. A 114-image release will stall;
+ * the same chapter at 14 images will not. Past this ratio, reliability wins
+ * over group preference.
+ */
+const IMAGE_FRAGMENTATION_RATIO = 2.5
 
 export interface ImageProvider {
     id: string
@@ -221,11 +234,17 @@ const comickMirror: ImageProvider = {
 
             const preferredComplete = complete.filter(s => s.preferred)
 
-            const chosen = preferredComplete.length > 0
-                ? fewestImages(preferredComplete)
-                : complete.length > 0
-                    ? fewestImages(complete)
-                    : sampled.reduce((a, b) => (b.height > a.height ? b : a))
+            const leanest = complete.length > 0 ? fewestImages(complete) : undefined
+            const preferredPick = preferredComplete.length > 0 ? fewestImages(preferredComplete) : undefined
+
+            // Prefer the reader's group, unless its release is so much more
+            // fragmented that it will not load reliably.
+            const preferredIsUnusable = !!preferredPick && !!leanest
+                && preferredPick.urls.length > leanest.urls.length * IMAGE_FRAGMENTATION_RATIO
+
+            const chosen = (preferredPick && !preferredIsUnusable)
+                ? preferredPick
+                : leanest ?? sampled.reduce((a, b) => (b.height > a.height ? b : a))
 
             const name = nameOf(chosen.row)
             if (name) await ctx.setGroupChoice(mangaId, name)

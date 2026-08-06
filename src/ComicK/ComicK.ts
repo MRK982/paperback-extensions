@@ -104,7 +104,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '2.8.0',
+    version: '2.9.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -228,6 +228,62 @@ const SHELVES: Shelf[] = [
         type: HomeSectionType.singleRowNormal,
         paged: true,
         pool: items => items.filter(i => i.status === 2).sort(byFollows)
+    },
+    {
+        /**
+         * ComicK exposes no trending-by-window metric. `time=N` filters to
+         * series ADDED in the last N days, not viewed - every result comes
+         * back with 7-60 chapters, which is why the old trending rows were
+         * full of unknowns. `sort=follow` is a genuine velocity signal
+         * though, and returns a different order to total follower count.
+         */
+        id: 'trending_now',
+        title: 'Trending Now',
+        type: HomeSectionType.singleRowNormal,
+        paged: true,
+        url: (page, ctx) => shelf()
+            .addQuery('sort', 'follow')
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
+            .addQuery('minimum', ctx.minChapters || undefined)
+            .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
+            .addQuery('page', page).build()
+    },
+    {
+        id: 'new_month',
+        title: 'New This Month',
+        type: HomeSectionType.singleRowNormal,
+        paged: true,
+        url: (page, ctx) => shelf()
+            .addQuery('time', 30).addQuery('sort', 'view')
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
+            .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
+            .addQuery('page', page).build()
+    },
+    {
+        id: 'new_quarter',
+        title: 'New in 3 Months',
+        type: HomeSectionType.singleRowNormal,
+        paged: true,
+        url: (page, ctx) => shelf()
+            .addQuery('time', 90).addQuery('sort', 'view')
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
+            .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
+            .addQuery('page', page).build()
+    },
+    {
+        id: 'new_year',
+        title: 'New This Year',
+        type: HomeSectionType.singleRowNormal,
+        paged: true,
+        url: (page, ctx) => shelf()
+            .addQuery('time', 365).addQuery('sort', 'view')
+            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
+            .addQuery('content_rating', ctx.ratings)
+            .addQuery('excludes', ctx.hiddenGenres)
+            .addQuery('page', page).build()
     },
     {
         // The only shelf that reaches beyond the reader's scanlators, so the
@@ -506,9 +562,12 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
                                 { ...options, requireEnglishTitle: false }
                             )
                         } else {
+                            // "New" rows are newly-added series by definition,
+                            // so the standard follower floor would empty them.
+                            const isNew = shelf.id.startsWith('new_')
                             items = parseSearchList(
                                 await this.fetchJson<CKSearchItem[]>(shelf.url!(1, ctx)) ?? [],
-                                options
+                                isNew ? { ...options, minFollows: 500, minChapters: 0 } : options
                             )
                         }
                     } catch {
