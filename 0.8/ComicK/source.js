@@ -859,6 +859,25 @@ var _Sources = (() => {
     const spelled = english.filter((t) => !looksLikeAcronym(t.title)).sort((a, b) => b.title.length - a.title.length)[0];
     return spelled?.title ?? fallback;
   }
+  function titleForQuery(query, fallback, titles) {
+    const trimmed = (query ?? "").trim().toLowerCase();
+    if (trimmed.length < 3) return bestEnglishTitle(fallback, titles);
+    const tokens = trimmed.split(/\s+/).filter((t) => t.length > 2);
+    if (tokens.length === 0) return bestEnglishTitle(fallback, titles);
+    const candidates = (titles ?? []).filter((t) => t?.title && (t.lang === "en" || t.lang === "en-us")).map((t) => t.title.trim()).filter((t) => t.length > 0);
+    let best = "";
+    let bestScore = 0;
+    for (const candidate of candidates) {
+      const lower = candidate.toLowerCase();
+      const score = tokens.filter((token) => lower.includes(token)).length;
+      if (score > bestScore) {
+        bestScore = score;
+        best = candidate;
+      }
+    }
+    if (best && bestScore >= Math.min(2, tokens.length)) return best;
+    return bestEnglishTitle(fallback, titles);
+  }
   function hasEnglishTitle(titles) {
     return (titles ?? []).some((t) => t?.title?.trim() && (t.lang === "en" || t.lang === "en-us"));
   }
@@ -877,7 +896,7 @@ var _Sources = (() => {
     }
     return true;
   }
-  function parseSearchList(items, options) {
+  function parseSearchList(items, options, query) {
     const results = [];
     const seen = /* @__PURE__ */ new Set();
     for (const item of items) {
@@ -894,7 +913,7 @@ var _Sources = (() => {
       const parts = [];
       if (chapters > 0) parts.push(`${chapters} ch`);
       if (rating) parts.push(`\u2605 ${Number(rating).toFixed(1)}`);
-      const displayTitle = options.preferEnglishTitles === false ? item.title : bestEnglishTitle(item.title, item.md_titles);
+      const displayTitle = options.preferEnglishTitles === false ? item.title : titleForQuery(query, item.title, item.md_titles);
       results.push(App.createPartialSourceManga({
         mangaId: item.hid,
         title: displayTitle,
@@ -2510,7 +2529,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "2.0.0",
+    version: "2.1.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2749,7 +2768,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       const items = await this.fetchJson(url);
       const rows = Array.isArray(items) ? items : [];
       return App.createPagedResults({
-        results: parseSearchList(rows, options),
+        results: parseSearchList(rows, options, query.title),
         metadata: rows.length >= PAGE_SIZE ? { page: page + 1 } : void 0
       });
     }
