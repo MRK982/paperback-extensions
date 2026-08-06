@@ -89,6 +89,11 @@ const IMAGE_HEAVY = 60
 export interface ImageProvider {
     id: string
     name: string
+    /**
+     * Chapter numbers this provider can actually serve, or undefined when it
+     * cannot say cheaply. Used to hide chapters no provider holds.
+     */
+    available?(ctx: ProviderContext, params: ResolveParams & { key: string }): Promise<Set<string> | undefined>
     /** Locate the series on this provider; returns an opaque key, or undefined. */
     resolve(ctx: ProviderContext, params: ResolveParams): Promise<string | undefined>
     /** Page image URLs for one chapter number. Empty array means "not here". */
@@ -146,6 +151,31 @@ const comickMirror: ImageProvider = {
         } catch {
             return undefined
         }
+    },
+
+    async available(ctx, { key, lang }) {
+        const numbers = new Set<string>()
+        let page = 1
+
+        while (page <= 12) {
+            const list = await ctx.fetchJson<MirrorChapterList>(
+                new CKUrlBuilder(ctx.mirror)
+                    .addPath('api').addPath('comics').addPath(key).addPath('chapter-list')
+                    .addQuery('lang', lang)
+                    .addQuery('page', page)
+                    .build()
+            )
+            const rows = list?.data ?? []
+            if (rows.length === 0) break
+            for (const row of rows) {
+                if (row?.chap) numbers.add(String(Number(row.chap)))
+            }
+            const last = list?.pagination?.last_page ?? 1
+            if (page >= last) break
+            page++
+        }
+
+        return numbers
     },
 
     async pages(ctx, { mangaId, key, chap, lang, group }) {
@@ -308,6 +338,25 @@ const mangaDex: ImageProvider = {
         })
 
         return (exact ?? rows[0])?.id
+    },
+
+    async available(ctx, { key, lang }) {
+        const numbers = new Set<string>()
+
+        const feed = await ctx.fetchJson<MDChapterList>(
+            new CKUrlBuilder(MD_API).addPath('manga').addPath(key).addPath('feed')
+                .addQuery('translatedLanguage[]', lang)
+                .addQuery('limit', 500)
+                .build()
+        )
+
+        for (const row of feed?.data ?? []) {
+            const chapter = row.attributes?.chapter
+            // pages: 0 means an external link, not readable content.
+            if (chapter && (row.attributes?.pages ?? 0) > 0) numbers.add(String(Number(chapter)))
+        }
+
+        return numbers
     },
 
     async pages(ctx, { key, chap, lang, group }) {
