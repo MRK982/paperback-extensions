@@ -73,6 +73,7 @@ import {
     getLockProvider,
     getPreferOwnGroups,
     getPreferredGroups,
+    getPreferEnglishTitles,
     getPreferredOrigin,
     getMinChapters,
     getMirror,
@@ -94,7 +95,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '1.4.0',
+    version: '1.6.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -619,7 +620,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         return parseComicDetails(
             response,
             await getShowAltTitles(this.stateManager),
-            await getCoverage(this.stateManager, mangaId)
+            await getCoverage(this.stateManager, mangaId),
+            await getPreferEnglishTitles(this.stateManager)
         )
     }
 
@@ -783,7 +785,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         return {
             minChapters: await getMinChapters(this.stateManager),
             staleMonths: await getStaleMonths(this.stateManager),
-            requireCover: await getRequireCover(this.stateManager)
+            requireCover: await getRequireCover(this.stateManager),
+            preferEnglishTitles: await getPreferEnglishTitles(this.stateManager)
         }
     }
 

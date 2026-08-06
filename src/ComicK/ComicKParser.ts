@@ -13,6 +13,7 @@ import {
 
 import {
     CK_DEMOGRAPHICS,
+    bestEnglishTitle,
     coverUrl,
     encodeChapterId,
     groupsMatch,
@@ -28,6 +29,8 @@ export interface ListFilterOptions {
     staleMonths: number
     /** Drop rows with no cover art, which render as blank tiles. */
     requireCover?: boolean
+    /** Show the recognisable English name instead of ComicK's default title. */
+    preferEnglishTitles?: boolean
 }
 
 /**
@@ -69,9 +72,13 @@ export function parseSearchList(items: CKSearchItem[], options: ListFilterOption
         if (chapters > 0) parts.push(`${chapters} ch`)
         if (rating) parts.push(`★ ${Number(rating).toFixed(1)}`)
 
+        const displayTitle = options.preferEnglishTitles === false
+            ? item.title
+            : bestEnglishTitle(item.title, item.md_titles)
+
         results.push(App.createPartialSourceManga({
             mangaId: item.hid,
-            title: item.title,
+            title: displayTitle,
             image: cover,
             subtitle: parts.join('  ·  ')
         }))
@@ -83,11 +90,17 @@ export function parseSearchList(items: CKSearchItem[], options: ListFilterOption
 export function parseComicDetails(
     response: CKComicResponse,
     showAltTitles: boolean,
-    coverage: GroupCoverage[] = []
+    coverage: GroupCoverage[] = [],
+    preferEnglishTitles = true
 ): SourceManga {
     const comic = response.comic
 
-    const titles: string[] = [comic.title]
+    const primary = preferEnglishTitles
+        ? bestEnglishTitle(comic.title, comic.md_titles)
+        : comic.title
+
+    const titles: string[] = [primary]
+    if (primary !== comic.title) titles.push(comic.title)
     if (showAltTitles) {
         for (const alt of comic.md_titles ?? []) {
             if (alt?.title && !titles.includes(alt.title)) titles.push(alt.title)
@@ -165,6 +178,16 @@ export interface GroupCoverage {
     tailRun: number
     /** How far short of the series' latest chapter this group stops. */
     shortBy: number
+    /**
+     * Days between this group's newest upload and the series' newest upload.
+     *
+     * Chapter numbers are not comparable across groups - one that merges two
+     * chapters into one covers the same story with a lower number and looks
+     * "behind" when it is not. Upload recency is comparable, and it is also
+     * how an abandoned series shows up: a group that dropped a title stops
+     * uploading long before the series does.
+     */
+    daysBehind: number
 }
 
 /**
@@ -177,7 +200,9 @@ export interface GroupCoverage {
  */
 export function analyzeGroups(items: CKChapterItem[], language: string): GroupCoverage[] {
     const perGroup = new Map<string, Set<number>>()
+    const lastUpload = new Map<string, number>()
     const allChapters = new Set<number>()
+    let seriesNewest = 0
 
     /**
      * ComicK files the same scanlator under several group records over time -
@@ -210,11 +235,17 @@ export function analyzeGroups(items: CKChapterItem[], language: string): GroupCo
             ...(Array.isArray(item.group_name) ? item.group_name : [])
         ].filter((n): n is string => !!n)
 
+        const stamp = Date.parse(item.publish_at ?? item.created_at ?? '')
+        if (!isNaN(stamp)) seriesNewest = Math.max(seriesNewest, stamp)
+
         for (const name of names) {
             const identity = resolveAlias(name)
             const set = perGroup.get(identity) ?? new Set<number>()
             set.add(num)
             perGroup.set(identity, set)
+            if (!isNaN(stamp)) {
+                lastUpload.set(identity, Math.max(lastUpload.get(identity) ?? 0, stamp))
+            }
         }
     }
 
@@ -238,13 +269,19 @@ export function analyzeGroups(items: CKChapterItem[], language: string): GroupCo
 
             const reach = set.size > 0 ? Math.max(...set) : 0
 
+            const newest = lastUpload.get(name) ?? 0
+            const daysBehind = newest > 0 && seriesNewest > 0
+                ? Math.max(0, (seriesNewest - newest) / 86400000)
+                : Infinity
+
             return {
                 name,
                 chapters: set.size,
                 share: set.size / total,
                 reach,
                 tailRun,
-                shortBy: Math.max(0, latest - reach)
+                shortBy: Math.max(0, latest - reach),
+                daysBehind
             }
         })
         .sort((a, b) => b.tailRun - a.tailRun)
@@ -261,6 +298,12 @@ export function analyzeGroups(items: CKChapterItem[], language: string): GroupCo
  * stops 70 chapters short guarantees a switch later no matter how neat its
  * back catalogue is.
  */
+/**
+ * A group whose newest upload is within this many days of the series' newest
+ * counts as caught up, whatever its chapter numbering says.
+ */
+const RECENCY_TOLERANCE_DAYS = 30
+
 export function rankGroups(
     coverage: GroupCoverage[],
     preferredGroups: string[],
@@ -287,11 +330,19 @@ export function rankGroups(
     // 90 chapters short of the latest release is useless for someone reading
     // to the front; a 24-chapter run that reaches the end is not. Measured on
     // Solo Leveling, where ranking by run alone promoted a group covering 18%.
+    //
+    // "Caught up" is judged on chapter number OR upload recency, because the
+    // two disagree legitimately: a group that merges chapters reaches the same
+    // point in the story with a lower number. Recency settles it - if their
+    // newest upload lands alongside the series' newest, they are current.
     const furthest = Math.min(...coverage.map(c => c.shortBy))
     const reachTolerance = Math.max(1, furthest + 1)
 
-    const current = coverage.filter(c => c.shortBy <= reachTolerance)
-    const behind = coverage.filter(c => c.shortBy > reachTolerance)
+    const isCurrent = (c: GroupCoverage): boolean =>
+        c.shortBy <= reachTolerance || c.daysBehind <= RECENCY_TOLERANCE_DAYS
+
+    const current = coverage.filter(isCurrent)
+    const behind = coverage.filter(c => !isCurrent(c))
 
     const bestRun = current.length > 0
         ? Math.max(...current.map(c => c.tailRun))

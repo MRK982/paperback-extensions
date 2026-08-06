@@ -200,6 +200,45 @@ export function parseJsonScript<T>(cheerio: any, html: string, selector: string)
     return JSON.parse(raw) as T
 }
 
+/**
+ * ComicK's top-level `title` is frequently a romanisation or an old fan
+ * translation - "I am the only the one who levels up" for Solo Leveling,
+ * "Muhanui Mabeopsa" for The Infinite Mage. The English entry in md_titles is
+ * almost always the recognisable name, so prefer it.
+ *
+ * The exception is abbreviations: Omniscient Reader's Viewpoint has "ORV"
+ * flagged as its default English title, which is worse than what it replaces.
+ * Anything short and largely uppercase is treated as an acronym and skipped
+ * in favour of the longest English title.
+ */
+export function bestEnglishTitle(
+    fallback: string,
+    titles: { title: string, lang?: string, is_default?: boolean }[] | undefined
+): string {
+    const english = (titles ?? [])
+        .filter(t => t?.title && (t.lang === 'en' || t.lang === 'en-us'))
+        .map(t => ({ title: t.title.trim(), isDefault: !!t.is_default }))
+        .filter(t => t.title.length > 0)
+
+    if (english.length === 0) return fallback
+
+    const looksLikeAcronym = (value: string): boolean => {
+        const letters = value.replace(/[^A-Za-z]/g, '')
+        if (letters.length === 0) return false
+        const upper = letters.replace(/[^A-Z]/g, '').length
+        return value.length <= 6 && upper / letters.length >= 0.8
+    }
+
+    const preferred = english.find(t => t.isDefault) ?? english[0]!
+    if (!looksLikeAcronym(preferred.title)) return preferred.title
+
+    const spelled = english
+        .filter(t => !looksLikeAcronym(t.title))
+        .sort((a, b) => b.title.length - a.title.length)[0]
+
+    return spelled?.title ?? fallback
+}
+
 export function slugify(title: string): string {
     return title
         .toLowerCase()

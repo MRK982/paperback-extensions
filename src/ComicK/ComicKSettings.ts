@@ -56,6 +56,14 @@ export async function getSeeds(stateManager: SourceStateManager): Promise<string
         .slice(0, 5)
 }
 
+/**
+ * Prefer the recognisable English name over ComicK's default title, which is
+ * often a romanisation or a stale fan translation.
+ */
+export async function getPreferEnglishTitles(stateManager: SourceStateManager): Promise<boolean> {
+    return (await stateManager.retrieve('prefer_english_titles') as boolean) ?? true
+}
+
 export async function getShowAltTitles(stateManager: SourceStateManager): Promise<boolean> {
     return (await stateManager.retrieve('show_alt_titles') as boolean) ?? true
 }
@@ -293,6 +301,15 @@ export function sourceSettings(stateManager: SourceStateManager) {
                                 set: async (newValue) => { await stateManager.store('language', Array.isArray(newValue) ? newValue[0] : newValue) }
                             }),
                             allowsMultiselect: false
+                        }),
+
+                        App.createDUISwitch({
+                            id: 'prefer_english_titles',
+                            label: 'Use English titles',
+                            value: App.createDUIBinding({
+                                get: async () => getPreferEnglishTitles(stateManager),
+                                set: async (newValue) => { await stateManager.store('prefer_english_titles', newValue) }
+                            })
                         }),
 
                         App.createDUISwitch({
