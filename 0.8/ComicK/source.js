@@ -2580,7 +2580,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "2.7.0",
+    version: "2.8.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2591,6 +2591,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var SHELF_PAGE_SIZE = 20;
   var CHAPTER_PAGE_SIZE = 500;
   var MAX_CHAPTER_PAGES = 250;
+  var SELECTION_VERSION = 2;
   var RATE_LIMIT_RETRIES = 2;
   var RATE_LIMIT_BACKOFF_MS = 1500;
   var RateLimitedError = class extends Error {
@@ -2618,14 +2619,13 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       pool: (items) => [...items].sort(byUpdated)
     },
     {
-      // Ordered by length, not followers: sorting by followers would repeat
-      // the first shelf almost exactly, since anything popular is already
-      // well past 75 chapters.
+      // Long series, newest chapters first - the useful cut is "what has a
+      // fresh chapter waiting", not "what is longest".
       id: "long_runners",
-      title: "75+ Chapters",
+      title: "75+ Chapters, Just Updated",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      pool: (items) => items.filter((i) => (i.last_chapter ?? 0) >= 75).sort((a, b) => (b.last_chapter ?? 0) - (a.last_chapter ?? 0))
+      pool: (items) => items.filter((i) => (i.last_chapter ?? 0) >= 75).sort(byUpdated)
     },
     {
       id: "recommended",
@@ -3123,6 +3123,12 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         mirror: await getMirror(this.stateManager),
         preferredGroups: await getPreferredGroups(this.stateManager),
         getGroupChoice: async (mangaId) => {
+          const stamp = Number(await this.stateManager.retrieve("selection_version") ?? 0);
+          if (stamp !== SELECTION_VERSION) {
+            await this.stateManager.store("group_choice", {});
+            await this.stateManager.store("selection_version", SELECTION_VERSION);
+            return void 0;
+          }
           const map = await this.stateManager.retrieve("group_choice") ?? {};
           return map[mangaId];
         },
