@@ -1204,7 +1204,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       }
       if (sampled.length > 0) {
         const tallest = Math.max(...sampled.map((s) => s.height));
-        const chosen = sampled.find((s) => s.preferred && s.height >= tallest * COMPLETENESS_TOLERANCE) ?? sampled.reduce((a, b) => b.height > a.height ? b : a);
+        const complete = sampled.filter((s) => s.height >= tallest * COMPLETENESS_TOLERANCE);
+        const fewestImages = (rows) => rows.reduce((a, b) => b.urls.length < a.urls.length ? b : a);
+        const preferredComplete = complete.filter((s) => s.preferred);
+        const chosen = preferredComplete.length > 0 ? fewestImages(preferredComplete) : complete.length > 0 ? fewestImages(complete) : sampled.reduce((a, b) => b.height > a.height ? b : a);
         const name = nameOf(chosen.row);
         if (name) await ctx.setGroupChoice(mangaId, name);
         return chosen.urls;
@@ -2429,7 +2432,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "1.3.0",
+    version: "1.4.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
