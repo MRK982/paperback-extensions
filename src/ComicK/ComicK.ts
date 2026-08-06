@@ -104,7 +104,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '3.0.0',
+    version: '3.1.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -138,6 +138,9 @@ const MAX_CHAPTER_PAGES = 250
  * separate images long after the fix that prefers 14-image releases.
  */
 const SELECTION_VERSION = 3
+
+/** Above this, a chapter is fragmented enough to be worth sourcing elsewhere. */
+const HEAVY_CHAPTER = 60
 
 const RATE_LIMIT_RETRIES = 2
 const RATE_LIMIT_BACKOFF_MS = 1500
@@ -896,7 +899,20 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             if (pinned) {
                 try {
                     const pages = await pinned.pages(ctx, { ...params, key: binding.k })
-                    if (pages.length > 0) return App.createChapterDetails({ id: chapterId, mangaId, pages })
+                    if (pages.length > 0) {
+                        // A release split into hundreds of images will stall on
+                        // the mirror's CDN. If another provider carries the same
+                        // chapter in fewer pieces, take it - one chapter from a
+                        // different source beats a chapter that will not load.
+                        const leaner = pages.length > HEAVY_CHAPTER
+                            ? await this.leanerElsewhere(ctx, mangaId, params, binding.p, pages.length)
+                            : undefined
+                        return App.createChapterDetails({
+                            id: chapterId,
+                            mangaId,
+                            pages: leaner ?? pages
+                        })
+                    }
                 } catch {
                     // fall through to the failover decision below
                 }
@@ -931,6 +947,44 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         }
 
         throw new Error(`No image source has chapter ${chap} for this series. ComicK lists it, but neither ${PROVIDERS.map(p => p.name).join(' nor ')} carries readable pages for it.`)
+    }
+
+    /**
+     * Looks for the same chapter on another provider when the current one
+     * returns a heavily fragmented release.
+     *
+     * Measured on The Extra's Academy Survival Guide: the mirror serves
+     * chapters 99-104 as 135-176 images each, because it holds only one
+     * release for them. Where a second provider has the chapter it is often
+     * far leaner - chapter 116 is 86 images on MangaDex.
+     */
+    private async leanerElsewhere(
+        ctx: ProviderContext,
+        mangaId: string,
+        params: { chap: string, lang: string, group: string },
+        currentProviderId: string,
+        currentCount: number
+    ): Promise<string[] | undefined> {
+        const identity = await this.identityFor(mangaId)
+
+        for (const provider of PROVIDERS) {
+            if (provider.id === currentProviderId) continue
+            try {
+                const key = await provider.resolve(ctx, {
+                    title: identity.title ?? '',
+                    officialSlug: identity.slug,
+                    lang: params.lang
+                })
+                if (!key) continue
+
+                const pages = await provider.pages(ctx, { ...params, mangaId, key })
+                if (pages.length > 0 && pages.length < currentCount) return pages
+            } catch {
+                // keep the current release
+            }
+        }
+
+        return undefined
     }
 
     private async providerContext(): Promise<ProviderContext> {
