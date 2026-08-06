@@ -738,6 +738,8 @@ var _Sources = (() => {
     "https://comick.live",
     "https://comick.art"
   ];
+  var ASURA_API = "https://api.asurascans.com";
+  var ASURA_SITE = "https://asurascans.com";
   var MD_API = "https://api.mangadex.org";
   var CKUrlBuilder = class {
     constructor(baseUrl) {
@@ -1234,23 +1236,21 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         return void 0;
       }
     },
-    async available(ctx, { key, lang }) {
-      const numbers = /* @__PURE__ */ new Set();
-      let page = 1;
-      while (page <= 12) {
-        const list = await ctx.fetchJson(
-          new CKUrlBuilder(ctx.mirror).addPath("api").addPath("comics").addPath(key).addPath("chapter-list").addQuery("lang", lang).addQuery("page", page).build()
-        );
-        const rows = list?.data ?? [];
-        if (rows.length === 0) break;
-        for (const row of rows) {
-          if (row?.chap) numbers.add(String(Number(row.chap)));
-        }
-        const last = list?.pagination?.last_page ?? 1;
-        if (page >= last) break;
-        page++;
-      }
-      return numbers;
+    /**
+     * Only page 1 is read. The listing is newest-first, so its top row is the
+     * provider's high-water mark - which is all that is needed, because the
+     * chapters that fail are the ones ComicK has indexed and the mirror has
+     * not caught up to yet. Enumerating everything would cost ~35 requests
+     * per series, since the mirror does not apply its lang filter server-side.
+     */
+    async coverage(ctx, { key, lang }) {
+      const list = await ctx.fetchJson(
+        new CKUrlBuilder(ctx.mirror).addPath("api").addPath("comics").addPath(key).addPath("chapter-list").addQuery("lang", lang).build()
+      );
+      const rows = (list?.data ?? []).filter((r) => !r.lang || r.lang === lang);
+      if (rows.length === 0) return void 0;
+      const numbers = rows.map((r) => Number(r.chap)).filter((n) => !isNaN(n));
+      return numbers.length > 0 ? { newest: Math.max(...numbers) } : void 0;
     },
     async pages(ctx, { mangaId, key, chap, lang, group }) {
       const lookup = await ctx.fetchJson(
@@ -1302,8 +1302,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         }
       }
       if (sampled.length > 0) {
-        const tallest = Math.max(...sampled.map((s) => s.height));
-        const complete = sampled.filter((s) => s.height >= tallest * COMPLETENESS_TOLERANCE);
+        const heights = sampled.map((s) => s.height).sort((a, b) => a - b);
+        const median = heights[Math.floor(heights.length / 2)] ?? 0;
+        const complete = sampled.filter((s) => s.height >= median * COMPLETENESS_TOLERANCE);
         const fewestImages = (rows) => rows.reduce((a, b) => b.urls.length < a.urls.length ? b : a);
         const preferredComplete = complete.filter((s) => s.preferred);
         const leanest = complete.length > 0 ? fewestImages(complete) : void 0;
@@ -1316,6 +1317,36 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       }
       const fallback = candidates.find((row) => groupsMatch(nameOf(row), group)) ?? candidates[0];
       return (await fetchRelease(fallback)).urls;
+    }
+  };
+  var asuraScans = {
+    id: "asura",
+    name: "Asura Scans",
+    async resolve(ctx, { title }) {
+      if (!title) return void 0;
+      const found = await ctx.fetchJson(
+        new CKUrlBuilder(ASURA_API).addPath("api").addPath("series").addQuery("limit", 10).addQuery("offset", 0).addQuery("search", title).build()
+      );
+      const rows = found?.data ?? [];
+      if (rows.length === 0) return void 0;
+      const wanted = title.toLowerCase().trim();
+      const exact = rows.find(
+        (row) => row.title?.toLowerCase().trim() === wanted || (row.alt_titles ?? []).some((t) => t?.toLowerCase().trim() === wanted)
+      );
+      return (exact ?? rows[0])?.slug;
+    },
+    async coverage(ctx, { key }) {
+      const list = await ctx.fetchJson(
+        new CKUrlBuilder(ASURA_API).addPath("api").addPath("series").addPath(key).addPath("chapters").build()
+      );
+      const numbers = (list?.data ?? []).map((c) => Number(c.number)).filter((n) => !isNaN(n));
+      return numbers.length > 0 ? { newest: Math.max(...numbers) } : void 0;
+    },
+    async pages(ctx, { key, chap }) {
+      const detail = await ctx.fetchJson(
+        new CKUrlBuilder(ASURA_API).addPath("api").addPath("series").addPath(key).addPath("chapters").addPath(chap).build()
+      );
+      return (detail?.data?.chapter?.pages ?? []).map((p) => p?.url).filter((u) => !!u);
     }
   };
   var mangaDex = {
@@ -1336,7 +1367,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       });
       return (exact ?? rows[0])?.id;
     },
-    async available(ctx, { key, lang }) {
+    async coverage(ctx, { key, lang }) {
       const numbers = /* @__PURE__ */ new Set();
       const feed = await ctx.fetchJson(
         new CKUrlBuilder(MD_API).addPath("manga").addPath(key).addPath("feed").addQuery("translatedLanguage[]", lang).addQuery("limit", 500).build()
@@ -1345,7 +1376,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         const chapter = row.attributes?.chapter;
         if (chapter && (row.attributes?.pages ?? 0) > 0) numbers.add(String(Number(chapter)));
       }
-      return numbers;
+      return { numbers };
     },
     async pages(ctx, { key, chap, lang, group }) {
       const list = await ctx.fetchJson(
@@ -1371,7 +1402,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       return files.map((file) => `${base}/${folder}/${hash}/${file}`);
     }
   };
-  var PROVIDERS = [comickMirror, mangaDex];
+  var PROVIDERS = [asuraScans, comickMirror, mangaDex];
   function providerById(id) {
     return PROVIDERS.find((p) => p.id === id);
   }
@@ -1457,7 +1488,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     return raw.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
   }
   async function getPreferredProvider(stateManager) {
-    return await stateManager.retrieve("preferred_provider") ?? "comick-mirror";
+    return await stateManager.retrieve("preferred_provider") ?? "asura";
   }
   async function getLockProvider(stateManager) {
     return await stateManager.retrieve("lock_provider") ?? true;
@@ -2633,7 +2664,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "3.6.0",
+    version: "4.0.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2644,7 +2675,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var SHELF_PAGE_SIZE = 20;
   var CHAPTER_PAGE_SIZE = 500;
   var MAX_CHAPTER_PAGES = 250;
-  var SELECTION_VERSION = 3;
+  var SELECTION_VERSION = 4;
   var HEAVY_CHAPTER = 60;
   var RATE_LIMIT_RETRIES = 2;
   var RATE_LIMIT_BACKOFF_MS = 1500;
@@ -2760,7 +2791,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
               "user-agent": await this.requestManager.getDefaultUserAgent()
             };
             if (!url.includes("mangadex.org")) {
-              const origin = url.includes("comick.dev") ? CK_SITE : await getMirror(this.stateManager);
+              const origin = url.includes("asurascans.com") ? ASURA_SITE : url.includes("comick.dev") ? CK_SITE : await getMirror(this.stateManager);
               headers["referer"] = `${origin}/`;
             }
             request.headers = headers;
@@ -3156,6 +3187,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       const byRank = new Map(ranked.map((name, i) => [name, i]));
       const displayed = [...coverage].sort((a, b) => (byRank.get(a.name) ?? 999) - (byRank.get(b.name) ?? 999)).slice(0, 6);
       await this.stateManager.store("coverage_" + mangaId, displayed);
+      const unreadable = await this.unreadableAbove(mangaId, language);
       const chapters = parseOfficialChapters(
         rows,
         language,
@@ -3165,7 +3197,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       if (chapters.length === 0) {
         throw new Error(`ComicK lists no ${language} chapters for this series. Try another chapter language in the source settings.`);
       }
-      return chapters;
+      if (!unreadable) return chapters;
+      const readable = chapters.filter((c) => !unreadable(c.chapNum));
+      return readable.length >= chapters.length * 0.5 ? readable : chapters;
     }
     async getChapterDetails(mangaId, chapterId) {
       const { chap, lang, group } = decodeChapterId(chapterId);
@@ -3267,6 +3301,48 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
      * empty list rather than an error. Entries sourced from /group/{slug}
      * carry slugs, so they are resolved (and cached) before use.
      */
+    /**
+     * Builds a predicate for chapters no provider can serve.
+     *
+     * Deliberately conservative: it only rules out chapters NEWER than the
+     * mirror's newest, which is the failure everyone actually hits when the
+     * mirror lags ComicK's index. Mid-range gaps are left alone rather than
+     * risk hiding chapters that do exist. Any probe failure abandons the whole
+     * idea, because silence is not evidence of absence.
+     */
+    async unreadableAbove(mangaId, language) {
+      const ctx = await this.providerContext();
+      const identity = await this.identityFor(mangaId);
+      let mirrorNewest;
+      const explicit = /* @__PURE__ */ new Set();
+      for (const provider of PROVIDERS) {
+        if (!provider.coverage) continue;
+        try {
+          const key = await provider.resolve(ctx, {
+            title: identity.title ?? "",
+            officialSlug: identity.slug,
+            lang: language
+          });
+          if (!key) continue;
+          const cov = await provider.coverage(ctx, {
+            key,
+            title: identity.title ?? "",
+            officialSlug: identity.slug,
+            lang: language
+          });
+          if (!cov) continue;
+          if (typeof cov.newest === "number") {
+            mirrorNewest = Math.max(mirrorNewest ?? 0, cov.newest);
+          }
+          for (const n of cov.numbers ?? []) explicit.add(n);
+        } catch {
+          return void 0;
+        }
+      }
+      if (mirrorNewest === void 0) return void 0;
+      const ceiling = mirrorNewest;
+      return (chap) => chap > ceiling && !explicit.has(String(chap));
+    }
     async canonicalId(mangaId) {
       if (!mangaId.includes("-")) return mangaId;
       const cached = await getCachedIdentity(this.stateManager, mangaId);
