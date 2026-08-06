@@ -104,7 +104,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '2.7.0',
+    version: '2.8.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -130,6 +130,14 @@ const CHAPTER_PAGE_SIZE = 500
 
 /** Safety stop; 250 x 500 rows is far beyond any real series. */
 const MAX_CHAPTER_PAGES = 250
+
+/**
+ * Bumped whenever release-selection changes. Cached per-series group choices
+ * are wiped when it moves, otherwise a series picked under the old rules
+ * keeps its stale choice forever - which is why chapters kept loading as 79
+ * separate images long after the fix that prefers 14-image releases.
+ */
+const SELECTION_VERSION = 2
 
 const RATE_LIMIT_RETRIES = 2
 const RATE_LIMIT_BACKOFF_MS = 1500
@@ -200,16 +208,13 @@ const SHELVES: Shelf[] = [
         pool: items => [...items].sort(byUpdated)
     },
     {
-        // Ordered by length, not followers: sorting by followers would repeat
-        // the first shelf almost exactly, since anything popular is already
-        // well past 75 chapters.
+        // Long series, newest chapters first - the useful cut is "what has a
+        // fresh chapter waiting", not "what is longest".
         id: 'long_runners',
-        title: '75+ Chapters',
+        title: '75+ Chapters, Just Updated',
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        pool: items => items
-            .filter(i => (i.last_chapter ?? 0) >= 75)
-            .sort((a, b) => (b.last_chapter ?? 0) - (a.last_chapter ?? 0))
+        pool: items => items.filter(i => (i.last_chapter ?? 0) >= 75).sort(byUpdated)
     },
     {
         id: 'recommended',
@@ -877,6 +882,12 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             mirror: await getMirror(this.stateManager),
             preferredGroups: await getPreferredGroups(this.stateManager),
             getGroupChoice: async (mangaId: string) => {
+                const stamp = Number(await this.stateManager.retrieve('selection_version') ?? 0)
+                if (stamp !== SELECTION_VERSION) {
+                    await this.stateManager.store('group_choice', {})
+                    await this.stateManager.store('selection_version', SELECTION_VERSION)
+                    return undefined
+                }
                 const map = (await this.stateManager.retrieve('group_choice') as Record<string, string>) ?? {}
                 return map[mangaId]
             },
