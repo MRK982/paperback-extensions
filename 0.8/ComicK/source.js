@@ -845,6 +845,20 @@ var _Sources = (() => {
     }
     return JSON.parse(raw);
   }
+  function bestEnglishTitle(fallback, titles) {
+    const english = (titles ?? []).filter((t) => t?.title && (t.lang === "en" || t.lang === "en-us")).map((t) => ({ title: t.title.trim(), isDefault: !!t.is_default })).filter((t) => t.title.length > 0);
+    if (english.length === 0) return fallback;
+    const looksLikeAcronym = (value) => {
+      const letters = value.replace(/[^A-Za-z]/g, "");
+      if (letters.length === 0) return false;
+      const upper = letters.replace(/[^A-Z]/g, "").length;
+      return value.length <= 6 && upper / letters.length >= 0.8;
+    };
+    const preferred = english.find((t) => t.isDefault) ?? english[0];
+    if (!looksLikeAcronym(preferred.title)) return preferred.title;
+    const spelled = english.filter((t) => !looksLikeAcronym(t.title)).sort((a, b) => b.title.length - a.title.length)[0];
+    return spelled?.title ?? fallback;
+  }
   function slugify(title) {
     return title.toLowerCase().replace(/['']/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   }
@@ -875,18 +889,21 @@ var _Sources = (() => {
       const parts = [];
       if (chapters > 0) parts.push(`${chapters} ch`);
       if (rating) parts.push(`\u2605 ${Number(rating).toFixed(1)}`);
+      const displayTitle = options.preferEnglishTitles === false ? item.title : bestEnglishTitle(item.title, item.md_titles);
       results.push(App.createPartialSourceManga({
         mangaId: item.hid,
-        title: item.title,
+        title: displayTitle,
         image: cover,
         subtitle: parts.join("  \xB7  ")
       }));
     }
     return results;
   }
-  function parseComicDetails(response, showAltTitles, coverage = []) {
+  function parseComicDetails(response, showAltTitles, coverage = [], preferEnglishTitles = true) {
     const comic = response.comic;
-    const titles = [comic.title];
+    const primary = preferEnglishTitles ? bestEnglishTitle(comic.title, comic.md_titles) : comic.title;
+    const titles = [primary];
+    if (primary !== comic.title) titles.push(comic.title);
     if (showAltTitles) {
       for (const alt of comic.md_titles ?? []) {
         if (alt?.title && !titles.includes(alt.title)) titles.push(alt.title);
@@ -936,7 +953,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   }
   function analyzeGroups(items, language) {
     const perGroup = /* @__PURE__ */ new Map();
+    const lastUpload = /* @__PURE__ */ new Map();
     const allChapters = /* @__PURE__ */ new Set();
+    let seriesNewest = 0;
     const canonical = /* @__PURE__ */ new Map();
     const resolveAlias = (name) => {
       const cached = canonical.get(name);
@@ -959,11 +978,16 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         item.md_chapters_groups?.[0]?.md_groups?.title,
         ...Array.isArray(item.group_name) ? item.group_name : []
       ].filter((n) => !!n);
+      const stamp = Date.parse(item.publish_at ?? item.created_at ?? "");
+      if (!isNaN(stamp)) seriesNewest = Math.max(seriesNewest, stamp);
       for (const name of names) {
         const identity = resolveAlias(name);
         const set = perGroup.get(identity) ?? /* @__PURE__ */ new Set();
         set.add(num);
         perGroup.set(identity, set);
+        if (!isNaN(stamp)) {
+          lastUpload.set(identity, Math.max(lastUpload.get(identity) ?? 0, stamp));
+        }
       }
     }
     const ordered = [...allChapters].sort((a, b) => a - b);
@@ -979,16 +1003,20 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         else break;
       }
       const reach = set.size > 0 ? Math.max(...set) : 0;
+      const newest = lastUpload.get(name) ?? 0;
+      const daysBehind = newest > 0 && seriesNewest > 0 ? Math.max(0, (seriesNewest - newest) / 864e5) : Infinity;
       return {
         name,
         chapters: set.size,
         share: set.size / total,
         reach,
         tailRun,
-        shortBy: Math.max(0, latest - reach)
+        shortBy: Math.max(0, latest - reach),
+        daysBehind
       };
     }).sort((a, b) => b.tailRun - a.tailRun);
   }
+  var RECENCY_TOLERANCE_DAYS = 30;
   function rankGroups(coverage, preferredGroups, preferOwnGroups, tieBand = 0.9) {
     if (coverage.length === 0) return preferredGroups;
     const preferenceIndex = (name) => {
@@ -1005,8 +1033,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     }
     const furthest = Math.min(...coverage.map((c) => c.shortBy));
     const reachTolerance = Math.max(1, furthest + 1);
-    const current = coverage.filter((c) => c.shortBy <= reachTolerance);
-    const behind = coverage.filter((c) => c.shortBy > reachTolerance);
+    const isCurrent = (c) => c.shortBy <= reachTolerance || c.daysBehind <= RECENCY_TOLERANCE_DAYS;
+    const current = coverage.filter(isCurrent);
+    const behind = coverage.filter((c) => !isCurrent(c));
     const bestRun = current.length > 0 ? Math.max(...current.map((c) => c.tailRun)) : Math.max(...coverage.map((c) => c.tailRun));
     const byQuality = (a, b) => {
       const aTop = a.tailRun >= bestRun * tieBand;
@@ -1292,6 +1321,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     const raw = await stateManager.retrieve("rec_seeds") ?? "";
     return raw.split(",").map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 5);
   }
+  async function getPreferEnglishTitles(stateManager) {
+    return await stateManager.retrieve("prefer_english_titles") ?? true;
+  }
   async function getShowAltTitles(stateManager) {
     return await stateManager.retrieve("show_alt_titles") ?? true;
   }
@@ -1458,6 +1490,16 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
                   }
                 }),
                 allowsMultiselect: false
+              }),
+              App.createDUISwitch({
+                id: "prefer_english_titles",
+                label: "Use English titles",
+                value: App.createDUIBinding({
+                  get: async () => getPreferEnglishTitles(stateManager),
+                  set: async (newValue) => {
+                    await stateManager.store("prefer_english_titles", newValue);
+                  }
+                })
               }),
               App.createDUISwitch({
                 id: "show_alt_titles",
@@ -2432,7 +2474,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "1.4.0",
+    version: "1.6.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2785,7 +2827,8 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       return parseComicDetails(
         response,
         await getShowAltTitles(this.stateManager),
-        await getCoverage(this.stateManager, mangaId)
+        await getCoverage(this.stateManager, mangaId),
+        await getPreferEnglishTitles(this.stateManager)
       );
     }
     /* -------------------------------------------------------------- *
@@ -2903,7 +2946,8 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       return {
         minChapters: await getMinChapters(this.stateManager),
         staleMonths: await getStaleMonths(this.stateManager),
-        requireCover: await getRequireCover(this.stateManager)
+        requireCover: await getRequireCover(this.stateManager),
+        preferEnglishTitles: await getPreferEnglishTitles(this.stateManager)
       };
     }
     async fetchJson(url) {
