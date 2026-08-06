@@ -1333,9 +1333,13 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       );
       const base = server?.baseUrl;
       const hash = server?.chapter?.hash;
-      const files = server?.chapter?.data ?? [];
+      const original = server?.chapter?.data ?? [];
+      const saver = server?.chapter?.dataSaver ?? [];
+      const useSaver = ctx.dataSaver && saver.length > 0;
+      const files = useSaver ? saver : original;
+      const folder = useSaver ? "data-saver" : "data";
       if (!base || !hash || files.length === 0) return [];
-      return files.map((file) => `${base}/data/${hash}/${file}`);
+      return files.map((file) => `${base}/${folder}/${hash}/${file}`);
     }
   };
   var PROVIDERS = [comickMirror, mangaDex];
@@ -1389,6 +1393,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     const value = await stateManager.retrieve("min_follows");
     const parsed = Number(value);
     return isNaN(parsed) || parsed < 0 ? 1e3 : Math.floor(parsed);
+  }
+  async function getDataSaver(stateManager) {
+    return await stateManager.retrieve("data_saver") ?? true;
   }
   async function getShowAltTitles(stateManager) {
     return await stateManager.retrieve("show_alt_titles") ?? true;
@@ -1652,6 +1659,16 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
                   get: async () => await stateManager.retrieve("hidden_genres") ?? "ecchi",
                   set: async (newValue) => {
                     await stateManager.store("hidden_genres", newValue);
+                  }
+                })
+              }),
+              App.createDUISwitch({
+                id: "data_saver",
+                label: "Compressed images (faster)",
+                value: App.createDUIBinding({
+                  get: async () => getDataSaver(stateManager),
+                  set: async (newValue) => {
+                    await stateManager.store("data_saver", newValue);
                   }
                 })
               }),
@@ -2587,7 +2604,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "3.1.0",
+    version: "3.3.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -3125,7 +3142,6 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       const { chap, lang, group } = decodeChapterId(chapterId);
       const ctx = await this.providerContext();
       const params = { mangaId, chap, lang, group };
-      const locked = await getLockProvider(this.stateManager);
       const binding = await getBinding(this.stateManager, mangaId);
       if (binding) {
         const pinned = providerById(binding.p);
@@ -3142,9 +3158,6 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
             }
           } catch {
           }
-          if (locked && !await getAllowFailover(this.stateManager)) {
-            throw new Error(`${pinned.name} has no images for chapter ${chap}. This series is pinned to ${pinned.name}; enable "Fall back if locked source fails" in settings, or use "Unpin all series" to re-scan.`);
-          }
         }
       }
       const identity = await this.identityFor(mangaId);
@@ -3159,7 +3172,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
           if (!key) continue;
           const pages = await provider.pages(ctx, { ...params, key });
           if (pages.length === 0) continue;
-          await setBinding(this.stateManager, mangaId, { p: provider.id, k: key });
+          if (!binding || !await getLockProvider(this.stateManager)) {
+            await setBinding(this.stateManager, mangaId, { p: provider.id, k: key });
+          }
           return App.createChapterDetails({ id: chapterId, mangaId, pages });
         } catch {
         }
@@ -3200,6 +3215,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         cheerio: this.cheerio,
         mirror: await getMirror(this.stateManager),
         preferredGroups: await getPreferredGroups(this.stateManager),
+        dataSaver: await getDataSaver(this.stateManager),
         getGroupChoice: async (mangaId) => {
           const stamp = Number(await this.stateManager.retrieve("selection_version") ?? 0);
           if (stamp !== SELECTION_VERSION) {
