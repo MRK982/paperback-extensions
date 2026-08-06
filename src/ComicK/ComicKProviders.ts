@@ -209,12 +209,23 @@ const comickMirror: ImageProvider = {
 
         if (sampled.length > 0) {
             const tallest = Math.max(...sampled.map(s => s.height))
+            const complete = sampled.filter(s => s.height >= tallest * COMPLETENESS_TOLERANCE)
 
-            // A preferred group wins as long as it is not materially shorter
-            // than the best release - that filters genuine truncation while
-            // still respecting the reader's choice of scanlator.
-            const chosen = sampled.find(s => s.preferred && s.height >= tallest * COMPLETENESS_TOLERANCE)
-                ?? sampled.reduce((a, b) => (b.height > a.height ? b : a))
+            // Among releases carrying the same content, prefer the one split
+            // into FEWER images. Every image is a separate CDN request and the
+            // image host throttles: Solo Leveling ch.200 is 15 images from
+            // Asura and 89 from Flame Scans for the same 167k pixels, so the
+            // 89-image version is six times more likely to stall mid-chapter.
+            const fewestImages = (rows: typeof sampled) =>
+                rows.reduce((a, b) => (b.urls.length < a.urls.length ? b : a))
+
+            const preferredComplete = complete.filter(s => s.preferred)
+
+            const chosen = preferredComplete.length > 0
+                ? fewestImages(preferredComplete)
+                : complete.length > 0
+                    ? fewestImages(complete)
+                    : sampled.reduce((a, b) => (b.height > a.height ? b : a))
 
             const name = nameOf(chosen.row)
             if (name) await ctx.setGroupChoice(mangaId, name)
