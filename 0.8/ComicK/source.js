@@ -2587,7 +2587,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "3.0.0",
+    version: "3.1.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2599,6 +2599,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var CHAPTER_PAGE_SIZE = 500;
   var MAX_CHAPTER_PAGES = 250;
   var SELECTION_VERSION = 3;
+  var HEAVY_CHAPTER = 60;
   var RATE_LIMIT_RETRIES = 2;
   var RATE_LIMIT_BACKOFF_MS = 1500;
   var RateLimitedError = class extends Error {
@@ -3131,7 +3132,14 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         if (pinned) {
           try {
             const pages = await pinned.pages(ctx, { ...params, key: binding.k });
-            if (pages.length > 0) return App.createChapterDetails({ id: chapterId, mangaId, pages });
+            if (pages.length > 0) {
+              const leaner = pages.length > HEAVY_CHAPTER ? await this.leanerElsewhere(ctx, mangaId, params, binding.p, pages.length) : void 0;
+              return App.createChapterDetails({
+                id: chapterId,
+                mangaId,
+                pages: leaner ?? pages
+              });
+            }
           } catch {
           }
           if (locked && !await getAllowFailover(this.stateManager)) {
@@ -3157,6 +3165,33 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         }
       }
       throw new Error(`No image source has chapter ${chap} for this series. ComicK lists it, but neither ${PROVIDERS.map((p) => p.name).join(" nor ")} carries readable pages for it.`);
+    }
+    /**
+     * Looks for the same chapter on another provider when the current one
+     * returns a heavily fragmented release.
+     *
+     * Measured on The Extra's Academy Survival Guide: the mirror serves
+     * chapters 99-104 as 135-176 images each, because it holds only one
+     * release for them. Where a second provider has the chapter it is often
+     * far leaner - chapter 116 is 86 images on MangaDex.
+     */
+    async leanerElsewhere(ctx, mangaId, params, currentProviderId, currentCount) {
+      const identity = await this.identityFor(mangaId);
+      for (const provider of PROVIDERS) {
+        if (provider.id === currentProviderId) continue;
+        try {
+          const key = await provider.resolve(ctx, {
+            title: identity.title ?? "",
+            officialSlug: identity.slug,
+            lang: params.lang
+          });
+          if (!key) continue;
+          const pages = await provider.pages(ctx, { ...params, mangaId, key });
+          if (pages.length > 0 && pages.length < currentCount) return pages;
+        } catch {
+        }
+      }
+      return void 0;
     }
     async providerContext() {
       return {
