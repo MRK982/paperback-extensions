@@ -94,7 +94,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '1.2.0',
+    version: '1.3.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -106,6 +106,14 @@ export const ComicKInfo: SourceInfo = {
 }
 
 const PAGE_SIZE = 40
+
+/**
+ * Discover rows request fewer entries than search does. Every entry is a
+ * cover image, and the image CDN rate-limits: eight shelves at 40 each meant
+ * ~320 simultaneous image requests on opening Discover, which fails silently
+ * and only recovers on manual retry. A row only shows a handful at a time.
+ */
+const SHELF_PAGE_SIZE = 20
 
 /** Official ComicK accepts up to 500 chapter rows per request. */
 const CHAPTER_PAGE_SIZE = 500
@@ -159,7 +167,7 @@ const SHELVES: Shelf[] = [
         title: 'Trending This Month',
         type: HomeSectionType.featured,
         paged: true,
-        url: (page, ctx) => search()
+        url: (page, ctx) => shelf()
             .addQuery('time', 30).addQuery('sort', 'view')
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
@@ -172,7 +180,7 @@ const SHELVES: Shelf[] = [
         title: 'Trending - Last 3 Months',
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        url: (page, ctx) => search()
+        url: (page, ctx) => shelf()
             .addQuery('time', 90).addQuery('sort', 'view')
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
@@ -185,7 +193,7 @@ const SHELVES: Shelf[] = [
         title: 'Trending This Year',
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        url: (page, ctx) => search()
+        url: (page, ctx) => shelf()
             .addQuery('time', 365).addQuery('sort', 'view')
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
@@ -204,7 +212,7 @@ const SHELVES: Shelf[] = [
         title: (ctx) => `Long ${ORIGIN_LABEL[ctx.origin] ?? 'Series'}, Highly Rated`,
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        url: (page, ctx) => search()
+        url: (page, ctx) => shelf()
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', Math.max(100, ctx.minChapters))
             .addQuery('sort', 'rating')
@@ -217,7 +225,7 @@ const SHELVES: Shelf[] = [
         title: 'Completed Epics',
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        url: (page, ctx) => search()
+        url: (page, ctx) => shelf()
             .addQuery('status', 2).addQuery('completed', 'true')
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', Math.max(200, ctx.minChapters))
@@ -231,7 +239,7 @@ const SHELVES: Shelf[] = [
         title: 'Proven Newcomers',
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        url: (page, ctx) => search()
+        url: (page, ctx) => shelf()
             .addQuery('from', new Date().getFullYear() - 2)
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', Math.max(40, ctx.minChapters))
@@ -245,7 +253,7 @@ const SHELVES: Shelf[] = [
         title: 'Latest Updates',
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        url: (page, ctx) => search()
+        url: (page, ctx) => shelf()
             .addQuery('sort', 'uploaded')
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
@@ -255,8 +263,13 @@ const SHELVES: Shelf[] = [
     }
 ]
 
-function search(): CKUrlBuilder {
-    return new CKUrlBuilder(CK_API).addPath('v1.0').addPath('search').addQuery('limit', PAGE_SIZE)
+function search(limit: number = PAGE_SIZE): CKUrlBuilder {
+    return new CKUrlBuilder(CK_API).addPath('v1.0').addPath('search').addQuery('limit', limit)
+}
+
+/** Shelf queries: same builder, smaller page. */
+function shelf(): CKUrlBuilder {
+    return search(SHELF_PAGE_SIZE)
 }
 
 export class ComicK implements ChapterProviding, HomePageSectionsProviding, MangaProviding, SearchResultsProviding {
@@ -523,9 +536,12 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const rows = Array.isArray(items) ? items : []
         const results: PartialSourceManga[] = parseSearchList(rows, options)
 
+        // Shelves request SHELF_PAGE_SIZE, not PAGE_SIZE - comparing against
+        // the larger number would report "no more pages" on every full page
+        // and silently break Load More.
         return App.createPagedResults({
             results,
-            metadata: rows.length >= PAGE_SIZE ? { page: page + 1 } : undefined
+            metadata: rows.length >= SHELF_PAGE_SIZE ? { page: page + 1 } : undefined
         })
     }
 
