@@ -867,6 +867,8 @@ var _Sources = (() => {
       if (!item?.hid || !item?.title) continue;
       if (seen.has(item.hid)) continue;
       if (!passesFilters(item, options)) continue;
+      const cover = coverUrl(item.md_covers?.[0]?.b2key);
+      if (options.requireCover && !cover) continue;
       seen.add(item.hid);
       const chapters = Number(item.last_chapter ?? 0);
       const rating = item.bayesian_rating ?? item.rating;
@@ -876,7 +878,7 @@ var _Sources = (() => {
       results.push(App.createPartialSourceManga({
         mangaId: item.hid,
         title: item.title,
-        image: coverUrl(item.md_covers?.[0]?.b2key),
+        image: cover,
         subtitle: parts.join("  \xB7  ")
       }));
     }
@@ -1299,6 +1301,13 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   async function getCoverage(stateManager, mangaId) {
     return await stateManager.retrieve("coverage_" + mangaId) ?? [];
   }
+  async function getHiddenGenres(stateManager) {
+    const raw = await stateManager.retrieve("hidden_genres") ?? "ecchi";
+    return raw.split(",").map((g) => g.trim().toLowerCase()).filter((g) => g.length > 0);
+  }
+  async function getRequireCover(stateManager) {
+    return await stateManager.retrieve("require_cover") ?? true;
+  }
   async function getShowAllVersions(stateManager) {
     return await stateManager.retrieve("show_all_versions") ?? false;
   }
@@ -1462,14 +1471,14 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
           App.createDUISection({
             id: "taste",
             header: "Your Taste",
-            footer: 'Origin drives the dedicated Discover shelf. By default the group covering the MOST chapters of a series wins, so a read does not switch translator partway through; your preferred groups only break near-ties. Turn on "My groups beat coverage" to force your list even when it means gaps.',
+            footer: 'Origin filters EVERY Discover shelf, not just one - set it to Manhwa and trending, latest and completed rows all stay manhwa. By default the group covering the MOST chapters of a series wins, so a read does not switch translator partway through; your preferred groups only break near-ties. Turn on "My groups beat coverage" to force your list even when it means gaps.',
             isHidden: false,
             rows: async () => [
               App.createDUISelect({
                 id: "preferred_origin",
                 label: "Preferred origin",
-                options: ["kr", "cn", "jp"],
-                labelResolver: async (option) => CK_COUNTRIES[option] ?? option,
+                options: ["kr", "cn", "jp", "all"],
+                labelResolver: async (option) => option === "all" ? "Everything" : CK_COUNTRIES[option] ?? option,
                 value: App.createDUIBinding({
                   get: async () => [await getPreferredOrigin(stateManager)],
                   set: async (newValue) => {
@@ -1477,6 +1486,26 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
                   }
                 }),
                 allowsMultiselect: false
+              }),
+              App.createDUIInputField({
+                id: "hidden_genres",
+                label: "Hide from Discover",
+                value: App.createDUIBinding({
+                  get: async () => await stateManager.retrieve("hidden_genres") ?? "ecchi",
+                  set: async (newValue) => {
+                    await stateManager.store("hidden_genres", newValue);
+                  }
+                })
+              }),
+              App.createDUISwitch({
+                id: "require_cover",
+                label: "Hide entries without cover art",
+                value: App.createDUIBinding({
+                  get: async () => getRequireCover(stateManager),
+                  set: async (newValue) => {
+                    await stateManager.store("require_cover", newValue);
+                  }
+                })
               }),
               App.createDUISwitch({
                 id: "show_all_versions",
@@ -2400,7 +2429,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "1.0.0",
+    version: "1.3.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2408,6 +2437,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     intents: import_types.SourceIntents.MANGA_CHAPTERS | import_types.SourceIntents.HOMEPAGE_SECTIONS | import_types.SourceIntents.SETTINGS_UI | import_types.SourceIntents.CLOUDFLARE_BYPASS_REQUIRED
   };
   var PAGE_SIZE = 40;
+  var SHELF_PAGE_SIZE = 20;
   var CHAPTER_PAGE_SIZE = 500;
   var MAX_CHAPTER_PAGES = 250;
   var RATE_LIMIT_RETRIES = 2;
@@ -2422,29 +2452,30 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var ORIGIN_LABEL = {
     kr: "Manhwa",
     cn: "Manhua",
-    jp: "Manga"
+    jp: "Manga",
+    all: "Series"
   };
   var SHELVES = [
     {
       id: "trend_week",
-      title: "Trending This Week",
+      title: "Trending This Month",
       type: import_types.HomeSectionType.featured,
       paged: true,
-      url: (page, ctx) => search().addQuery("time", 7).addQuery("sort", "view").addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("time", 30).addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
       id: "trend_month",
-      title: "Trending This Month",
+      title: "Trending - Last 3 Months",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => search().addQuery("time", 30).addQuery("sort", "view").addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("time", 90).addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
       id: "trend_halfyear",
-      title: "Trending - Last 6 Months",
+      title: "Trending This Year",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => search().addQuery("time", 180).addQuery("sort", "view").addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("time", 365).addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
       id: "recommended",
@@ -2457,32 +2488,35 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       title: (ctx) => `Long ${ORIGIN_LABEL[ctx.origin] ?? "Series"}, Highly Rated`,
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => search().addQuery("country", ctx.origin).addQuery("minimum", Math.max(100, ctx.minChapters)).addQuery("sort", "rating").addQuery("content_rating", ctx.ratings).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(100, ctx.minChapters)).addQuery("sort", "rating").addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
       id: "completed_epics",
       title: "Completed Epics",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => search().addQuery("status", 2).addQuery("completed", "true").addQuery("minimum", Math.max(200, ctx.minChapters)).addQuery("sort", "user_follow_count").addQuery("content_rating", ctx.ratings).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("status", 2).addQuery("completed", "true").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(200, ctx.minChapters)).addQuery("sort", "user_follow_count").addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
       id: "proven_new",
       title: "Proven Newcomers",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => search().addQuery("from", (/* @__PURE__ */ new Date()).getFullYear() - 2).addQuery("minimum", Math.max(40, ctx.minChapters)).addQuery("sort", "follow").addQuery("content_rating", ctx.ratings).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("from", (/* @__PURE__ */ new Date()).getFullYear() - 2).addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(40, ctx.minChapters)).addQuery("sort", "follow").addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
       id: "latest",
       title: "Latest Updates",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => search().addQuery("sort", "uploaded").addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("sort", "uploaded").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     }
   ];
-  function search() {
-    return new CKUrlBuilder(CK_API).addPath("v1.0").addPath("search").addQuery("limit", PAGE_SIZE);
+  function search(limit = PAGE_SIZE) {
+    return new CKUrlBuilder(CK_API).addPath("v1.0").addPath("search").addQuery("limit", limit);
+  }
+  function shelf() {
+    return search(SHELF_PAGE_SIZE);
   }
   var ComicK = class {
     constructor(cheerio) {
@@ -2649,24 +2683,25 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       const ctx = {
         minChapters: options.minChapters,
         ratings: await getContentRatings(this.stateManager),
-        origin: await getPreferredOrigin(this.stateManager)
+        origin: await getPreferredOrigin(this.stateManager),
+        hiddenGenres: await getHiddenGenres(this.stateManager)
       };
       const promises = [];
-      for (const shelf of SHELVES) {
+      for (const shelf2 of SHELVES) {
         promises.push(
           (async () => {
             let items = [];
             try {
-              items = shelf.id === "recommended" ? await this.recommendationItems(options) : parseSearchList(await this.fetchJson(shelf.url(1, ctx)) ?? [], options);
+              items = shelf2.id === "recommended" ? await this.recommendationItems(options) : parseSearchList(await this.fetchJson(shelf2.url(1, ctx)) ?? [], options);
             } catch {
               items = [];
             }
             if (items.length === 0) return;
             const section = App.createHomeSection({
-              id: shelf.id,
-              title: typeof shelf.title === "function" ? shelf.title(ctx) : shelf.title,
-              containsMoreItems: shelf.paged,
-              type: shelf.type
+              id: shelf2.id,
+              title: typeof shelf2.title === "function" ? shelf2.title(ctx) : shelf2.title,
+              containsMoreItems: shelf2.paged,
+              type: shelf2.type
             });
             section.items = items;
             sectionCallback(section);
@@ -2676,21 +2711,22 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       await Promise.all(promises);
     }
     async getViewMoreItems(homepageSectionId, metadata) {
-      const shelf = SHELVES.find((s) => s.id === homepageSectionId);
-      if (!shelf?.url) return App.createPagedResults({ results: [] });
+      const shelf2 = SHELVES.find((s) => s.id === homepageSectionId);
+      if (!shelf2?.url) return App.createPagedResults({ results: [] });
       const page = metadata?.page ?? 1;
       const options = await this.filterOptions();
       const ctx = {
         minChapters: options.minChapters,
         ratings: await getContentRatings(this.stateManager),
-        origin: await getPreferredOrigin(this.stateManager)
+        origin: await getPreferredOrigin(this.stateManager),
+        hiddenGenres: await getHiddenGenres(this.stateManager)
       };
-      const items = await this.fetchJson(shelf.url(page, ctx));
+      const items = await this.fetchJson(shelf2.url(page, ctx));
       const rows = Array.isArray(items) ? items : [];
       const results = parseSearchList(rows, options);
       return App.createPagedResults({
         results,
-        metadata: rows.length >= PAGE_SIZE ? { page: page + 1 } : void 0
+        metadata: rows.length >= SHELF_PAGE_SIZE ? { page: page + 1 } : void 0
       });
     }
     /**
@@ -2863,7 +2899,8 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     async filterOptions() {
       return {
         minChapters: await getMinChapters(this.stateManager),
-        staleMonths: await getStaleMonths(this.stateManager)
+        staleMonths: await getStaleMonths(this.stateManager),
+        requireCover: await getRequireCover(this.stateManager)
       };
     }
     async fetchJson(url) {
