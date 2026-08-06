@@ -65,7 +65,10 @@ if (git status --porcelain) {
 }
 
 Write-Host "  pushing branch $Branch ..."
-git push -u origin $Branch 2>&1 | Out-Null
+# No 2>&1 here. git writes progress to stderr, and redirecting a native
+# command's stderr in Windows PowerShell turns each line into an ErrorRecord,
+# which fails the script on a push that actually succeeded.
+git push -u origin $Branch --quiet
 
 # Publish the built files straight to gh-pages. CI is deliberately not used
 # for this: two commits landing on gh-pages seconds apart make GitHub cancel
@@ -86,7 +89,7 @@ try {
     git add -A
     if (git status --porcelain) {
         git commit -q -m "Publish ComicK $version"
-        git push origin gh-pages 2>&1 | Out-Null
+        git push origin gh-pages --quiet
         Write-Host "  gh-pages updated"
     } else {
         Write-Host "  gh-pages already current"
