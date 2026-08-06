@@ -97,7 +97,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '2.0.0',
+    version: '2.1.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -459,7 +459,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const rows = Array.isArray(items) ? items : []
 
         return App.createPagedResults({
-            results: parseSearchList(rows, options),
+            results: parseSearchList(rows, options, query.title),
             metadata: rows.length >= PAGE_SIZE ? { page: page + 1 } : undefined
         })
     }

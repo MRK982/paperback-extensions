@@ -16,6 +16,7 @@ import {
     bestEnglishTitle,
     coverUrl,
     hasEnglishTitle,
+    titleForQuery,
     encodeChapterId,
     groupsMatch,
     mapStatus,
@@ -64,7 +65,11 @@ export function passesFilters(item: CKSearchItem, options: ListFilterOptions): b
     return true
 }
 
-export function parseSearchList(items: CKSearchItem[], options: ListFilterOptions): PartialSourceManga[] {
+export function parseSearchList(
+    items: CKSearchItem[],
+    options: ListFilterOptions,
+    query?: string
+): PartialSourceManga[] {
     const results: PartialSourceManga[] = []
     const seen = new Set<string>()
 
@@ -89,7 +94,7 @@ export function parseSearchList(items: CKSearchItem[], options: ListFilterOption
 
         const displayTitle = options.preferEnglishTitles === false
             ? item.title
-            : bestEnglishTitle(item.title, item.md_titles)
+            : titleForQuery(query, item.title, item.md_titles)
 
         results.push(App.createPartialSourceManga({
             mangaId: item.hid,

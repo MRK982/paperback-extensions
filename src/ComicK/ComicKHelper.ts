@@ -239,6 +239,49 @@ export function bestEnglishTitle(
     return spelled?.title ?? fallback
 }
 
+/**
+ * Picks the English title that best matches what the reader typed.
+ *
+ * ComicK often holds many English names for one series - seven for Revenge of
+ * the Iron-Blooded Sword Hound - and flags one as canonical, which is
+ * frequently not the name people use. Searching "iron blooded sword hound"
+ * and being shown "Revenge of the Baskerville Bloodhound" looks like the
+ * wrong result. Showing whichever title the query actually matched fixes that
+ * generally, with no per-series knowledge.
+ */
+export function titleForQuery(
+    query: string | undefined,
+    fallback: string,
+    titles: { title: string, lang?: string, is_default?: boolean }[] | undefined
+): string {
+    const trimmed = (query ?? '').trim().toLowerCase()
+    if (trimmed.length < 3) return bestEnglishTitle(fallback, titles)
+
+    const tokens = trimmed.split(/\s+/).filter(t => t.length > 2)
+    if (tokens.length === 0) return bestEnglishTitle(fallback, titles)
+
+    const candidates = (titles ?? [])
+        .filter(t => t?.title && (t.lang === 'en' || t.lang === 'en-us'))
+        .map(t => t.title.trim())
+        .filter(t => t.length > 0)
+
+    let best = ''
+    let bestScore = 0
+
+    for (const candidate of candidates) {
+        const lower = candidate.toLowerCase()
+        const score = tokens.filter(token => lower.includes(token)).length
+        if (score > bestScore) {
+            bestScore = score
+            best = candidate
+        }
+    }
+
+    // Only override the canonical name when the match is meaningful.
+    if (best && bestScore >= Math.min(2, tokens.length)) return best
+    return bestEnglishTitle(fallback, titles)
+}
+
 /** True when ComicK has any English title on record for this series. */
 export function hasEnglishTitle(
     titles: { title: string, lang?: string }[] | undefined
