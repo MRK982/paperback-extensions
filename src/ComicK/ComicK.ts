@@ -42,6 +42,8 @@ import {
     CK_SITE,
     CK_SORTS,
     CK_STATUS,
+    FLAME_SITE,
+    MADARA_SITES,
     MD_API,
     decodeChapterId,
     groupKey,
@@ -101,12 +103,29 @@ import genreData from './external/genres.json'
 
 const GENRES = genreData as unknown as CKGenre[]
 
+/**
+ * Which origin a request should claim to come from. Image CDNs check this,
+ * so sending the mirror's referer to Flame's CDN returns a 403 rather than
+ * a page. Ordered most specific first; the mirror is the fallback because
+ * it is the only host whose address is configurable.
+ */
+async function refererFor(url: string, stateManager: SourceStateManager): Promise<string> {
+    if (url.includes('asurascans.com')) return ASURA_SITE
+    if (url.includes('flamecomics.xyz')) return FLAME_SITE
+    if (url.includes('comick.dev')) return CK_SITE
+
+    const madara = MADARA_SITES.find(entry => entry.hosts.some(host => url.includes(host)))
+    if (madara) return madara.site
+
+    return await getMirror(stateManager)
+}
+
 export const ComicKInfo: SourceInfo = {
     author: 'Joshua',
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '4.0.0',
+    version: '5.0.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -139,7 +158,7 @@ const MAX_CHAPTER_PAGES = 250
  * keeps its stale choice forever - which is why chapters kept loading as 79
  * separate images long after the fix that prefers 14-image releases.
  */
-const SELECTION_VERSION = 4
+const SELECTION_VERSION = 5
 
 /** Above this, a chapter is fragmented enough to be worth sourcing elsewhere. */
 const HEAVY_CHAPTER = 60
@@ -330,8 +349,9 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         requestTimeout: 20000,
         interceptor: {
             interceptRequest: async (request: Request) => {
-                // Three hosts are in play. MangaDex is a plain public API and
-                // wants no spoofed referer; the other two do.
+                // Several hosts are in play. MangaDex is a plain public API and
+                // wants no spoofed referer; every other host serves its images
+                // only to what looks like its own reader page.
                 const url = request.url
                 const headers: Record<string, string> = {
                     ...(request.headers ?? {}),
@@ -339,12 +359,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
                 }
 
                 if (!url.includes('mangadex.org')) {
-                    const origin = url.includes('asurascans.com')
-                        ? ASURA_SITE
-                        : url.includes('comick.dev')
-                            ? CK_SITE
-                            : await getMirror(this.stateManager)
-                    headers['referer'] = `${origin}/`
+                    headers['referer'] = `${await refererFor(url, this.stateManager)}/`
                 }
 
                 request.headers = headers
@@ -906,6 +921,9 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const ctx = await this.providerContext()
         const params = { mangaId, chap, lang, group }
 
+        // Before reading the pin, not after: a binding written under the old
+        // provider list must not decide where this chapter loads from.
+        await this.wipedStaleCaches()
         const binding = await getBinding(this.stateManager, mangaId)
 
         // A pinned series stays on its provider. Switching mid-read would
@@ -1015,6 +1033,23 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         return undefined
     }
 
+    /**
+     * Drops cached choices that were made under older rules, and reports
+     * whether it did. Provider bindings go with the group choice: a series
+     * pinned to the mirror before Asura, Flame and the Madara sites existed
+     * would otherwise keep loading from the mirror forever, which is the
+     * stale-pin problem that kept chapters fragmented long after the fix.
+     */
+    private async wipedStaleCaches(): Promise<boolean> {
+        const stamp = Number(await this.stateManager.retrieve('selection_version') ?? 0)
+        if (stamp === SELECTION_VERSION) return false
+
+        await this.stateManager.store('group_choice', {})
+        await this.stateManager.store('provider_bindings', {})
+        await this.stateManager.store('selection_version', SELECTION_VERSION)
+        return true
+    }
+
     private async providerContext(): Promise<ProviderContext> {
         return {
             fetchJson: this.fetchJson.bind(this),
@@ -1024,12 +1059,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             preferredGroups: await getPreferredGroups(this.stateManager),
             dataSaver: await getDataSaver(this.stateManager),
             getGroupChoice: async (mangaId: string) => {
-                const stamp = Number(await this.stateManager.retrieve('selection_version') ?? 0)
-                if (stamp !== SELECTION_VERSION) {
-                    await this.stateManager.store('group_choice', {})
-                    await this.stateManager.store('selection_version', SELECTION_VERSION)
-                    return undefined
-                }
+                if (await this.wipedStaleCaches()) return undefined
                 const map = (await this.stateManager.retrieve('group_choice') as Record<string, string>) ?? {}
                 return map[mangaId]
             },

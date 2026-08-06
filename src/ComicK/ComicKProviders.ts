@@ -3,6 +3,8 @@ import { CheerioAPI } from 'cheerio'
 import {
     AsuraChapterDetail,
     AsuraSeriesList,
+    FlameNextData,
+    FlameSeriesItem,
     MirrorChapter,
     MirrorChapterList,
     MirrorSearchResponse,
@@ -14,10 +16,15 @@ import {
 import {
     ASURA_API,
     CKUrlBuilder,
+    FLAME_CDN,
+    FLAME_SITE,
+    MADARA_SITES,
     MD_API,
     groupsMatch,
+    matchByTitle,
     parseJsonScript,
-    slugify
+    slugify,
+    titlesMatch
 } from './ComicKHelper'
 
 /**
@@ -345,13 +352,10 @@ const asuraScans: ImageProvider = {
         const rows = found?.data ?? []
         if (rows.length === 0) return undefined
 
-        const wanted = title.toLowerCase().trim()
-        const exact = rows.find(row =>
-            row.title?.toLowerCase().trim() === wanted ||
-            (row.alt_titles ?? []).some(t => t?.toLowerCase().trim() === wanted)
-        )
-
-        return (exact ?? rows[0])?.slug
+        // Match on the folded title only. Falling back to the first result
+        // is how a search for "Solo Leveling" ends up serving "Solo
+        // Leveling: Ragnarok" - wrong story, right-looking chapter numbers.
+        return matchByTitle(rows, title, row => [row.title, ...(row.alt_titles ?? [])])?.slug
     },
 
     async coverage(ctx, { key }) {
@@ -473,9 +477,155 @@ const mangaDex: ImageProvider = {
     }
 }
 
-// Asura first: first-party images, first-party CDN, deepest coverage of
-// the manhwa this source is tuned for.
-export const PROVIDERS: ImageProvider[] = [asuraScans, comickMirror, mangaDex]
+/* ------------------------------------------------------------------ *
+ * Flame Comics - first-party CDN, catalogue served whole
+ * ------------------------------------------------------------------ */
+
+/** ComicK numbers chapters "497"; Flame stores "497.00". Compare as numbers. */
+function sameChapter(a: string | undefined | null, b: string | undefined | null): boolean {
+    const left = Number(a)
+    const right = Number(b)
+    return !isNaN(left) && !isNaN(right) && left === right
+}
+
+/** Chapter rows and page images both live in the page's __NEXT_DATA__ blob. */
+async function flameData(ctx: ProviderContext, path: string): Promise<FlameNextData> {
+    const html = await ctx.fetchText(`${FLAME_SITE}${path}`)
+    return parseJsonScript<FlameNextData>(ctx.cheerio, html, '#__NEXT_DATA__')
+}
+
+const flameComics: ImageProvider = {
+    id: 'flame',
+    name: 'Flame Comics',
+
+    async resolve(ctx, { title }) {
+        if (!title) return undefined
+
+        // The whole catalogue arrives in one response, so this is a local
+        // match rather than a search - no fuzzy ranking to guard against.
+        const all = await ctx.fetchJson<FlameSeriesItem[]>(`${FLAME_SITE}/api/series`)
+        const hit = matchByTitle(all ?? [], title, row => [row.label])
+        return hit ? String(hit.id) : undefined
+    },
+
+    async coverage(ctx, { key }) {
+        const data = await flameData(ctx, `/series/${key}`)
+        const numbers = (data?.props?.pageProps?.chapters ?? [])
+            .map(row => Number(row.chapter))
+            .filter(n => !isNaN(n))
+        return numbers.length > 0 ? { newest: Math.max(...numbers) } : undefined
+    },
+
+    async pages(ctx, { key, chap }) {
+        const listing = await flameData(ctx, `/series/${key}`)
+        const row = (listing?.props?.pageProps?.chapters ?? []).find(c => sameChapter(c.chapter, chap))
+        if (!row?.token) return []
+
+        const detail = await flameData(ctx, `/series/${key}/${row.token}`)
+        const images = detail?.props?.pageProps?.chapter?.images
+        if (!images) return []
+
+        // Keyed by index as a string, so restore the order numerically.
+        return Object.keys(images)
+            .sort((a, b) => Number(a) - Number(b))
+            .map(index => images[index]?.name)
+            .filter((name): name is string => !!name)
+            .map(name => `${FLAME_CDN}/uploads/images/series/${key}/${row.token}/${name}`)
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * Madara sites - one implementation, several hosts
+ * ------------------------------------------------------------------ */
+
+/** Madara reader pages lazy-load, so the real URL hides in data-src. */
+function madaraImages(ctx: ProviderContext, html: string): string[] {
+    const $ = ctx.cheerio.load(html)
+    const urls: string[] = []
+
+    $('.reading-content img, .read-container img').each((_: number, element: unknown) => {
+        const node = $(element)
+        const src = node.attr('data-src') ?? node.attr('data-lazy-src') ?? node.attr('src') ?? ''
+        const trimmed = src.trim()
+        // Theme furniture sits in the same container on some skins.
+        if (trimmed && !/logo|avatar|icon|banner|placeholder/i.test(trimmed)) urls.push(trimmed)
+    })
+
+    return urls
+}
+
+/** Series pages list every chapter inline; the number is in the slug. */
+function madaraChapters(ctx: ProviderContext, html: string): { url: string, chap: string }[] {
+    const $ = ctx.cheerio.load(html)
+    const found: { url: string, chap: string }[] = []
+    const seen = new Set<string>()
+
+    $('.wp-manga-chapter a, .listing-chapters_wrap a, li.wp-manga-chapter > a').each((_: number, element: unknown) => {
+        const href = ($(element).attr('href') ?? '').trim()
+        if (!href || seen.has(href)) return
+        seen.add(href)
+        const match = /chapter[-_ ]?(\d+(?:[.-]\d+)?)/i.exec(href)
+        if (match?.[1]) found.push({ url: href, chap: match[1].replace('-', '.') })
+    })
+
+    return found
+}
+
+function madaraProvider(entry: typeof MADARA_SITES[number]): ImageProvider {
+    return {
+        id: entry.id,
+        name: entry.name,
+
+        async resolve(ctx, { title }) {
+            if (!title) return undefined
+
+            const html = await ctx.fetchText(
+                `${entry.site}/?s=${encodeURIComponent(title)}&post_type=wp-manga`
+            )
+            const $ = ctx.cheerio.load(html)
+
+            let found: string | undefined
+            $('.post-title h3 a, .post-title h4 a').each((_: number, element: unknown) => {
+                if (found) return
+                const node = $(element)
+                // Equality only - these searches rank sequels and spin-offs
+                // above the series itself often enough to matter.
+                if (titlesMatch(node.text(), title)) found = (node.attr('href') ?? '').trim() || undefined
+            })
+
+            return found
+        },
+
+        async coverage(ctx, { key }) {
+            const chapters = madaraChapters(ctx, await ctx.fetchText(key))
+            const numbers = chapters.map(c => Number(c.chap)).filter(n => !isNaN(n))
+            return numbers.length > 0 ? { newest: Math.max(...numbers) } : undefined
+        },
+
+        async pages(ctx, { key, chap }) {
+            const chapters = madaraChapters(ctx, await ctx.fetchText(key))
+            const row = chapters.find(c => sameChapter(c.chap, chap))
+            if (!row) return []
+
+            return madaraImages(ctx, await ctx.fetchText(row.url))
+        }
+    }
+}
+
+/**
+ * Order is deliberate. Scanlator-run sites come first: they serve their own
+ * images from their own CDNs, which is what actually stops the loading
+ * failures. Madara aggregators sit behind them to cover the series the
+ * scanlators dropped or never carried, and the ComicK mirror and MangaDex
+ * remain last as a floor.
+ */
+export const PROVIDERS: ImageProvider[] = [
+    asuraScans,
+    flameComics,
+    ...MADARA_SITES.map(madaraProvider),
+    comickMirror,
+    mangaDex
+]
 
 export function providerById(id: string): ImageProvider | undefined {
     return PROVIDERS.find(p => p.id === id)

@@ -29,6 +29,24 @@ export const ASURA_SITE = 'https://asurascans.com'
 /** MangaDex: official, documented, pure JSON, no ad layer. */
 export const MD_API = 'https://api.mangadex.org'
 
+export const FLAME_SITE = 'https://flamecomics.xyz'
+export const FLAME_CDN = 'https://cdn.flamecomics.xyz'
+
+/**
+ * Madara is a WordPress theme, so every site running it answers the same
+ * search URL and lays its reader out the same way. One implementation
+ * therefore covers all of them; adding a site is adding a row here.
+ * Only large, manhwa-heavy sites earn a place - a small site adds latency
+ * to every lookup without covering anything the others miss.
+ */
+export const MADARA_SITES: { id: string, name: string, site: string, hosts: string[] }[] = [
+    // `hosts` must include the image CDN as well as the site: Toonily serves
+    // its pages from data.tnlycdn.com and rejects a request whose referer
+    // does not name toonily.com.
+    { id: 'toonily', name: 'Toonily', site: 'https://toonily.com', hosts: ['toonily.com', 'tnlycdn.com'] },
+    { id: 'mangaread', name: 'MangaRead', site: 'https://www.mangaread.org', hosts: ['mangaread.org'] }
+]
+
 /**
  * ComicK expects repeated plain query keys (genres=a&genres=b).
  * Verified against the live API: the bracketed `genres[]=a` form that
@@ -349,4 +367,47 @@ export function slugify(title: string): string {
         .replace(/['']/g, '')
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
+}
+
+/**
+ * Collapses a title to the form used for cross-site comparison. Sites
+ * disagree about punctuation but not about words: Asura stores
+ * "Omniscient Reader's Viewpoint" with a typographic apostrophe where
+ * ComicK uses a straight one, so a plain === never matches.
+ */
+export function foldTitle(raw: string | undefined | null): string {
+    return (raw ?? '')
+        .replace(/[‘’ʼ´`]/g, '\'')
+        .replace(/[“”]/g, '"')
+        .replace(/[‐-―−]/g, '-')
+        .replace(/&amp;/g, '&')
+        .replace(/&#0?39;|&apos;/g, '\'')
+        .replace(/&quot;/g, '"')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '')
+}
+
+/**
+ * Whether two titles name the same series. Deliberately an equality test
+ * rather than a prefix or substring one: a Toonily search for "Solo
+ * Leveling" returns "Solo Leveling: Ragnarok" - a different series with a
+ * different story - as its first result, and a loose match would silently
+ * serve the sequel's pages for every chapter.
+ */
+export function titlesMatch(a: string | undefined | null, b: string | undefined | null): boolean {
+    const left = foldTitle(a)
+    return left.length > 0 && left === foldTitle(b)
+}
+
+/**
+ * Picks the row naming this series from a provider's search results,
+ * checking alternative titles because English and romanised names are
+ * often filed as aliases rather than as the primary title.
+ */
+export function matchByTitle<T>(
+    rows: T[],
+    wanted: string,
+    titlesOf: (row: T) => (string | undefined | null)[]
+): T | undefined {
+    return rows.find(row => titlesOf(row).some(candidate => titlesMatch(candidate, wanted)))
 }

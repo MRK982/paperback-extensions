@@ -247,6 +247,47 @@ export interface AsuraChapterDetail {
     }
 }
 
+/* ------------------------------------------------------------------ *
+ * Flame Comics - Next.js, data embedded as __NEXT_DATA__
+ * ------------------------------------------------------------------ */
+
+/** /api/series returns the whole catalogue in one response. */
+export interface FlameSeriesItem {
+    id: number
+    label: string
+    status?: string
+    chapter_count?: string
+}
+
+export interface FlameChapterRow {
+    chapter_id: number
+    series_id: number
+    /** Zero-padded decimal, e.g. "497.00". */
+    chapter: string
+    token: string
+}
+
+/** Image entries are keyed by their index as a string, not an array. */
+export interface FlameImage {
+    name: string
+    width?: number
+    height?: number
+}
+
+export interface FlameNextData {
+    props?: {
+        pageProps?: {
+            chapters?: FlameChapterRow[]
+            chapter?: {
+                series_id?: number
+                token?: string
+                chapter?: string
+                images?: Record<string, FlameImage>
+            }
+        }
+    }
+}
+
 /** Which provider a series is pinned to, and its key on that provider. */
 export interface ProviderBinding {
     p: string
