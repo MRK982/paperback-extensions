@@ -85,18 +85,19 @@ try {
     # Pages runs Jekyll unless told not to; there is nothing here to render.
     if (-not (Test-Path ".ghp/.nojekyll")) { New-Item -ItemType File ".ghp/.nojekyll" | Out-Null }
 
-    Push-Location .ghp
-    git add -A
-    if (git status --porcelain) {
-        git commit -q -m "Publish ComicK $version"
-        git push origin gh-pages --quiet
+    # git -C rather than Push-Location: leaving the shell's location inside
+    # the worktree stops Windows from deleting it afterwards.
+    git -C .ghp add -A
+    if (git -C .ghp status --porcelain) {
+        git -C .ghp commit -q -m "Publish ComicK $version"
+        git -C .ghp push origin gh-pages --quiet
         Write-Host "  gh-pages updated"
     } else {
         Write-Host "  gh-pages already current"
     }
-    Pop-Location
 } finally {
     git worktree remove .ghp --force
+    git worktree prune
 }
 
 # jsDelivr caches a branch ref for 12 hours, so without this the CDN keeps
