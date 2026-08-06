@@ -1195,7 +1195,8 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   // src/ComicK/ComicKProviders.ts
   var COMPLETENESS_SAMPLE = 8;
   var COMPLETENESS_TOLERANCE = 0.9;
-  var IMAGE_FRAGMENTATION_RATIO = 2.5;
+  var IMAGE_FRAGMENTATION_RATIO = 1.3;
+  var IMAGE_HEAVY = 60;
   var comickMirror = {
     id: "comick-mirror",
     name: "ComicK Mirror",
@@ -1258,7 +1259,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         const match = candidates.find((row) => groupsMatch(nameOf(row), settled));
         if (match) {
           const release = await fetchRelease(match);
-          if (release.urls.length > 0) return release.urls;
+          if (release.urls.length > 0 && release.urls.length <= IMAGE_HEAVY) {
+            return release.urls;
+          }
         }
       }
       const rankOf = (row) => {
@@ -1287,7 +1290,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         const preferredComplete = complete.filter((s) => s.preferred);
         const leanest = complete.length > 0 ? fewestImages(complete) : void 0;
         const preferredPick = preferredComplete.length > 0 ? fewestImages(preferredComplete) : void 0;
-        const preferredIsUnusable = !!preferredPick && !!leanest && preferredPick.urls.length > leanest.urls.length * IMAGE_FRAGMENTATION_RATIO;
+        const preferredIsUnusable = !!preferredPick && !!leanest && preferredPick.urls.length > leanest.urls.length * IMAGE_FRAGMENTATION_RATIO && preferredPick.urls.length > IMAGE_HEAVY;
         const chosen = preferredPick && !preferredIsUnusable ? preferredPick : leanest ?? sampled.reduce((a, b) => b.height > a.height ? b : a);
         const name = nameOf(chosen.row);
         if (name) await ctx.setGroupChoice(mangaId, name);
@@ -2584,7 +2587,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "2.9.0",
+    version: "3.0.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2595,7 +2598,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var SHELF_PAGE_SIZE = 20;
   var CHAPTER_PAGE_SIZE = 500;
   var MAX_CHAPTER_PAGES = 250;
-  var SELECTION_VERSION = 2;
+  var SELECTION_VERSION = 3;
   var RATE_LIMIT_RETRIES = 2;
   var RATE_LIMIT_BACKOFF_MS = 1500;
   var RateLimitedError = class extends Error {
