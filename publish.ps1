@@ -1,13 +1,15 @@
-# One-step publish to GitHub Pages.
+# One-step publish.
 #
 #   npm run publish-repo -- <your-github-username> [repo-name]
 #
-# First run: creates the remote, pushes branch 0.8, and CI publishes to
-# gh-pages. Later runs: commits any changes and pushes again.
+# Bundles the sources, pushes the working branch, publishes the built files
+# to gh-pages directly, purges the CDN, then reports which URLs are actually
+# serving the new version rather than assuming the push was enough.
 
 param(
     [Parameter(Mandatory = $true)][string]$User,
-    [string]$Repo = "paperback-extensions"
+    [string]$Repo = "paperback-extensions",
+    [string]$Branch = "0.8"
 )
 
 $ErrorActionPreference = "Stop"
@@ -22,7 +24,6 @@ Write-Host ""
 Write-Host "Publishing to $remoteUrl" -ForegroundColor Cyan
 Write-Host ""
 
-# Point origin at the requested repo, creating or updating as needed.
 $existing = git remote 2>$null
 if ($existing -contains "origin") {
     git remote set-url origin $remoteUrl
@@ -32,10 +33,30 @@ if ($existing -contains "origin") {
     Write-Host "  origin added"
 }
 
-# Commit anything outstanding so the push is never a no-op surprise.
+# Build first, so what gets published is what the current source produces.
+# The output directory is removed rather than overwritten: a partial build
+# writes a shorter versioning.json over a longer one without truncating it,
+# leaving two JSON documents concatenated in the same file.
+Write-Host "  bundling ..."
+if (Test-Path bundles) { Remove-Item bundles -Recurse -Force }
+npx paperback bundle | Out-Null
+
+# Validate rather than trust. A failed bundle still exits zero and still
+# writes a versioning.json - one with "sources":[null] in it.
+try {
+    $manifest = Get-Content bundles/versioning.json -Raw -Encoding UTF8 | ConvertFrom-Json
+} catch {
+    throw "bundles/versioning.json is not valid JSON - the bundle did not complete."
+}
+$source = $manifest.sources | Where-Object { $_ -ne $null } | Select-Object -First 1
+if (-not $source -or -not $source.version) {
+    throw "The bundle produced no usable source. Nothing was published."
+}
+$version = $source.version
+Write-Host "  built $($source.id) $version"
+
 git add -A
-$dirty = git status --porcelain
-if ($dirty) {
+if (git status --porcelain) {
     $stamp = Get-Date -Format "yyyy-MM-dd HH:mm"
     git commit -q -m "Update sources ($stamp)"
     Write-Host "  committed pending changes"
@@ -43,17 +64,65 @@ if ($dirty) {
     Write-Host "  nothing new to commit"
 }
 
-Write-Host "  pushing branch 0.8 ..."
-git push -u origin 0.8
+Write-Host "  pushing branch $Branch ..."
+git push -u origin $Branch 2>&1 | Out-Null
 
+# Publish the built files straight to gh-pages. CI is deliberately not used
+# for this: two commits landing on gh-pages seconds apart make GitHub cancel
+# the in-flight Pages build, which silently strands the public URL on an old
+# version while every push still reports success.
+Write-Host "  publishing to gh-pages ..."
+git worktree prune
+if (Test-Path .ghp) { Remove-Item .ghp -Recurse -Force }
+git worktree add -q .ghp gh-pages
+try {
+    Remove-Item ".ghp/$Branch" -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force ".ghp/$Branch" | Out-Null
+    Copy-Item "bundles/*" ".ghp/$Branch/" -Recurse -Force
+    # Pages runs Jekyll unless told not to; there is nothing here to render.
+    if (-not (Test-Path ".ghp/.nojekyll")) { New-Item -ItemType File ".ghp/.nojekyll" | Out-Null }
+
+    Push-Location .ghp
+    git add -A
+    if (git status --porcelain) {
+        git commit -q -m "Publish ComicK $version"
+        git push origin gh-pages 2>&1 | Out-Null
+        Write-Host "  gh-pages updated"
+    } else {
+        Write-Host "  gh-pages already current"
+    }
+    Pop-Location
+} finally {
+    git worktree remove .ghp --force
+}
+
+# jsDelivr caches a branch ref for 12 hours, so without this the CDN keeps
+# serving the previous build long after the push landed.
+Write-Host "  purging CDN ..."
+foreach ($f in @("versioning.json", "ComicK/source.js")) {
+    try {
+        Invoke-RestMethod -Uri "https://purge.jsdelivr.net/gh/$User/$Repo@gh-pages/$Branch/$f" -TimeoutSec 30 | Out-Null
+    } catch {
+        Write-Host "    purge failed for $f (cache will expire on its own)" -ForegroundColor DarkYellow
+    }
+}
+
+$cdn   = "https://cdn.jsdelivr.net/gh/$User/$Repo@gh-pages/$Branch/"
+$pages = "https://$($User.ToLower()).github.io/$Repo/$Branch/"
+
+# Report what each URL actually serves. A push that "succeeded" tells you
+# nothing about whether the public URL moved.
 Write-Host ""
-Write-Host "Pushed." -ForegroundColor Green
+Write-Host "Now serving:" -ForegroundColor Cyan
+foreach ($u in @($cdn, $pages)) {
+    try {
+        $got = (Invoke-RestMethod -Uri "$($u)versioning.json?cb=$(Get-Random)" -TimeoutSec 25).sources[0].version
+        $colour = if ($got -eq $version) { "Green" } else { "Yellow" }
+        Write-Host ("  {0,-9} {1}" -f $got, $u) -ForegroundColor $colour
+    } catch {
+        Write-Host ("  {0,-9} {1}" -f "unreachable", $u) -ForegroundColor DarkYellow
+    }
+}
 Write-Host ""
-Write-Host "One-time setup, if you have not done it yet:" -ForegroundColor Yellow
-Write-Host "  1. https://github.com/$User/$Repo/settings/pages"
-Write-Host "     Source = 'Deploy from a branch', Branch = gh-pages, Folder = / (root)"
-Write-Host "  2. Wait for the green tick at https://github.com/$User/$Repo/actions"
-Write-Host ""
-Write-Host "Then add this in Paperback (Settings -> Extensions -> add repository):" -ForegroundColor Cyan
-Write-Host "  https://$User.github.io/$Repo/0.8/"
+Write-Host "Add whichever line reads $version in Paperback -> Settings -> Extensions." -ForegroundColor Cyan
 Write-Host ""

@@ -1,9 +1,10 @@
 name: Bundle and Publish Sources
+# Manual only. publish.ps1 bundles locally and pushes gh-pages directly,
+# so running this on every push meant two commits landing on gh-pages
+# seconds apart - and GitHub cancels an in-flight Pages build whenever a
+# newer commit arrives. Six consecutive Pages builds were lost that way.
+# Kept dispatchable so the repo can still be rebuilt from CI if needed.
 on:
-  push:
-    branches:
-      - '**'
-      - '!main'
   workflow_dispatch:
 
 # New repositories hand workflows a read-only GITHUB_TOKEN, so the deploy
