@@ -859,6 +859,9 @@ var _Sources = (() => {
     const spelled = english.filter((t) => !looksLikeAcronym(t.title)).sort((a, b) => b.title.length - a.title.length)[0];
     return spelled?.title ?? fallback;
   }
+  function hasEnglishTitle(titles) {
+    return (titles ?? []).some((t) => t?.title?.trim() && (t.lang === "en" || t.lang === "en-us"));
+  }
   function slugify(title) {
     return title.toLowerCase().replace(/['']/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   }
@@ -883,6 +886,8 @@ var _Sources = (() => {
       if (!passesFilters(item, options)) continue;
       const cover = coverUrl(item.md_covers?.[0]?.b2key);
       if (options.requireCover && !cover) continue;
+      if (options.requireEnglishTitle && !hasEnglishTitle(item.md_titles)) continue;
+      if (options.minFollows && (item.user_follow_count ?? 0) < options.minFollows) continue;
       seen.add(item.hid);
       const chapters = Number(item.last_chapter ?? 0);
       const rating = item.bayesian_rating ?? item.rating;
@@ -1324,6 +1329,14 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   async function getPreferEnglishTitles(stateManager) {
     return await stateManager.retrieve("prefer_english_titles") ?? true;
   }
+  async function getRequireEnglishTitle(stateManager) {
+    return await stateManager.retrieve("require_english_title") ?? true;
+  }
+  async function getMinFollows(stateManager) {
+    const value = await stateManager.retrieve("min_follows");
+    const parsed = Number(value);
+    return isNaN(parsed) || parsed < 0 ? 1e3 : Math.floor(parsed);
+  }
   async function getShowAltTitles(stateManager) {
     return await stateManager.retrieve("show_alt_titles") ?? true;
   }
@@ -1490,6 +1503,29 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
                   }
                 }),
                 allowsMultiselect: false
+              }),
+              App.createDUIStepper({
+                id: "min_follows",
+                label: "Minimum followers",
+                min: 0,
+                max: 1e5,
+                step: 1e3,
+                value: App.createDUIBinding({
+                  get: async () => getMinFollows(stateManager),
+                  set: async (newValue) => {
+                    await stateManager.store("min_follows", newValue);
+                  }
+                })
+              }),
+              App.createDUISwitch({
+                id: "require_english_title",
+                label: "English titles only",
+                value: App.createDUIBinding({
+                  get: async () => getRequireEnglishTitle(stateManager),
+                  set: async (newValue) => {
+                    await stateManager.store("require_english_title", newValue);
+                  }
+                })
               }),
               App.createDUISwitch({
                 id: "prefer_english_titles",
@@ -2474,7 +2510,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "1.6.0",
+    version: "2.0.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2502,38 +2538,35 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   };
   var SHELVES = [
     {
-      id: "trend_week",
-      title: "Trending This Month",
+      id: "popular",
+      title: (ctx) => `Most Followed ${ORIGIN_LABEL[ctx.origin] ?? "Series"}`,
       type: import_types.HomeSectionType.featured,
       paged: true,
-      url: (page, ctx) => shelf().addQuery("time", 30).addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("sort", "follow").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
-      id: "trend_month",
-      title: "Trending - Last 3 Months",
+      id: "top_rated",
+      title: "Highest Rated",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => shelf().addQuery("time", 90).addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("sort", "rating").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(100, ctx.minChapters)).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
-      id: "trend_halfyear",
-      title: "Trending This Year",
+      id: "long_runners",
+      title: "75+ Chapters",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => shelf().addQuery("time", 365).addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+      // Sorted by views, not follows: follows would return the same list as
+      // the Most Followed shelf, since nearly everything popular is already
+      // past 75 chapters. Avoid sort=average_rating entirely - unrated
+      // series all sit at 5.16 and swamp it.
+      url: (page, ctx) => shelf().addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(75, ctx.minChapters)).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
       id: "recommended",
       title: "More Like What You Like",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: false
-    },
-    {
-      id: "long_manhua",
-      title: (ctx) => `Long ${ORIGIN_LABEL[ctx.origin] ?? "Series"}, Highly Rated`,
-      type: import_types.HomeSectionType.singleRowNormal,
-      paged: true,
-      url: (page, ctx) => shelf().addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(100, ctx.minChapters)).addQuery("sort", "rating").addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
       id: "completed_epics",
@@ -2947,7 +2980,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         minChapters: await getMinChapters(this.stateManager),
         staleMonths: await getStaleMonths(this.stateManager),
         requireCover: await getRequireCover(this.stateManager),
-        preferEnglishTitles: await getPreferEnglishTitles(this.stateManager)
+        preferEnglishTitles: await getPreferEnglishTitles(this.stateManager),
+        requireEnglishTitle: await getRequireEnglishTitle(this.stateManager),
+        minFollows: await getMinFollows(this.stateManager)
       };
     }
     async fetchJson(url) {
