@@ -86,6 +86,7 @@ import {
     getMinChapters,
     getMirror,
     getPreferredProvider,
+    getSearchAllRatings,
     getSeeds,
     setBinding,
     getShowAllVersions,
@@ -103,7 +104,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '2.5.0',
+    version: '2.7.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -398,7 +399,11 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
     async getSearchResults(query: SearchRequest, metadata: RequestMetadata): Promise<PagedResults> {
         const page = metadata?.page ?? 1
         const options = await this.filterOptions()
-        const ratings = await getContentRatings(this.stateManager)
+        // Search deliberately does not inherit the Discover rating filter -
+        // it would make Erotica and Hentai tags return nothing at all.
+        const ratings = await getSearchAllRatings(this.stateManager)
+            ? []
+            : await getContentRatings(this.stateManager)
         let sort = await getDefaultSort(this.stateManager)
 
         const includedGenres: string[] = []
@@ -444,8 +449,17 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const items = await this.fetchJson<CKSearchItem[]>(url)
         const rows = Array.isArray(items) ? items : []
 
+        // A deliberate search is not browsing. The follower floor and the
+        // English-title requirement keep Discover clean, but applied here they
+        // make whole tags look empty: ComicK has 1 Erotica and 4 Hentai series
+        // in total, all below the floor, so the tag returned nothing at all.
+        const deliberate = !!query.title?.trim() || (query.includedTags ?? []).length > 0
+        const searchOptions: ListFilterOptions = deliberate
+            ? { ...options, minFollows: 0, requireEnglishTitle: false }
+            : options
+
         return App.createPagedResults({
-            results: parseSearchList(rows, options, query.title),
+            results: parseSearchList(rows, searchOptions, query.title),
             metadata: rows.length >= PAGE_SIZE ? { page: page + 1 } : undefined
         })
     }

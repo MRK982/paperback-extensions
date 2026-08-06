@@ -38,6 +38,18 @@ export async function getContentRatings(stateManager: SourceStateManager): Promi
     return value && value.length > 0 ? value : ['safe', 'suggestive']
 }
 
+/**
+ * Search ignores the Discover content-rating filter by default.
+ *
+ * Those ratings exist to keep the home page clean, but applying them to
+ * search makes whole tags dead: selecting Erotica returns 0 of 1 results and
+ * Hentai 0 of 4, because safe+suggestive excludes them before the tag is
+ * even considered. Browsing and looking something up are different acts.
+ */
+export async function getSearchAllRatings(stateManager: SourceStateManager): Promise<boolean> {
+    return (await stateManager.retrieve('search_all_ratings') as boolean) ?? true
+}
+
 export async function getDefaultSort(stateManager: SourceStateManager): Promise<string> {
     return (await stateManager.retrieve('default_sort') as string) ?? 'user_follow_count'
 }
@@ -296,9 +308,18 @@ export function sourceSettings(stateManager: SourceStateManager) {
                     header: 'Content',
                     isHidden: false,
                     rows: async () => [
+                        App.createDUISwitch({
+                            id: 'search_all_ratings',
+                            label: 'Search ignores content rating',
+                            value: App.createDUIBinding({
+                                get: async () => getSearchAllRatings(stateManager),
+                                set: async (newValue) => { await stateManager.store('search_all_ratings', newValue) }
+                            })
+                        }),
+
                         App.createDUISelect({
                             id: 'content_ratings',
-                            label: 'Content rating',
+                            label: 'Content rating (Discover)',
                             options: Object.keys(CK_CONTENT_RATINGS),
                             labelResolver: async (option) => CK_CONTENT_RATINGS[option] ?? option,
                             value: App.createDUIBinding({
