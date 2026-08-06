@@ -71,6 +71,7 @@ import {
     getCachedIdentity,
     getContentRatings,
     getCoverage,
+    getBlockedGenres,
     getHiddenGenres,
     getRequireCover,
     getDefaultSort,
@@ -102,7 +103,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '2.4.0',
+    version: '2.5.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -430,7 +431,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const url = search()
             .addQuery('q', query.title?.trim())
             .addQuery('genres', includedGenres)
-            .addQuery('excludes', excludedGenres)
+            .addQuery('excludes', [...excludedGenres, ...await getBlockedGenres(this.stateManager)])
             .addQuery('country', countries)
             .addQuery('demographic', demographics)
             .addQuery('status', status)
@@ -459,7 +460,10 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             minChapters: options.minChapters,
             ratings: await getContentRatings(this.stateManager),
             origin: await getPreferredOrigin(this.stateManager),
-            hiddenGenres: await getHiddenGenres(this.stateManager),
+            hiddenGenres: [
+                ...await getHiddenGenres(this.stateManager),
+                ...await getBlockedGenres(this.stateManager)
+            ],
             preferredGroups: await getPreferredGroups(this.stateManager)
         }
 
@@ -524,7 +528,10 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             minChapters: options.minChapters,
             ratings: await getContentRatings(this.stateManager),
             origin: await getPreferredOrigin(this.stateManager),
-            hiddenGenres: await getHiddenGenres(this.stateManager),
+            hiddenGenres: [
+                ...await getHiddenGenres(this.stateManager),
+                ...await getBlockedGenres(this.stateManager)
+            ],
             preferredGroups: await getPreferredGroups(this.stateManager)
         }
 

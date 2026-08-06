@@ -128,6 +128,17 @@ export async function getHiddenGenres(stateManager: SourceStateManager): Promise
     return raw.split(',').map(g => g.trim().toLowerCase()).filter(g => g.length > 0)
 }
 
+/**
+ * Genres excluded everywhere - Discover AND search - rather than merely kept
+ * off the front page. Slugs come from ComicK's own taxonomy, so this is a
+ * plain exclusion list the reader can edit, not a fixed policy.
+ */
+export async function getBlockedGenres(stateManager: SourceStateManager): Promise<string[]> {
+    const raw = (await stateManager.retrieve('blocked_genres') as string)
+        ?? 'yaoi, boys-love, shounen-ai, yuri, girls-love, shoujo-ai'
+    return raw.split(',').map(g => g.trim().toLowerCase()).filter(g => g.length > 0)
+}
+
 /** Drop shelf entries that have no cover art. */
 export async function getRequireCover(stateManager: SourceStateManager): Promise<boolean> {
     return (await stateManager.retrieve('require_cover') as boolean) ?? true
@@ -378,6 +389,16 @@ export function sourceSettings(stateManager: SourceStateManager) {
                                 set: async (newValue) => { await stateManager.store('preferred_origin', Array.isArray(newValue) ? newValue[0] : newValue) }
                             }),
                             allowsMultiselect: false
+                        }),
+
+                        App.createDUIInputField({
+                            id: 'blocked_genres',
+                            label: 'Never show (search too)',
+                            value: App.createDUIBinding({
+                                get: async () => (await stateManager.retrieve('blocked_genres') as string)
+                                    ?? 'yaoi, boys-love, shounen-ai, yuri, girls-love, shoujo-ai',
+                                set: async (newValue) => { await stateManager.store('blocked_genres', newValue) }
+                            })
                         }),
 
                         App.createDUIInputField({
