@@ -741,6 +741,15 @@ var _Sources = (() => {
   var ASURA_API = "https://api.asurascans.com";
   var ASURA_SITE = "https://asurascans.com";
   var MD_API = "https://api.mangadex.org";
+  var FLAME_SITE = "https://flamecomics.xyz";
+  var FLAME_CDN = "https://cdn.flamecomics.xyz";
+  var MADARA_SITES = [
+    // `hosts` must include the image CDN as well as the site: Toonily serves
+    // its pages from data.tnlycdn.com and rejects a request whose referer
+    // does not name toonily.com.
+    { id: "toonily", name: "Toonily", site: "https://toonily.com", hosts: ["toonily.com", "tnlycdn.com"] },
+    { id: "mangaread", name: "MangaRead", site: "https://www.mangaread.org", hosts: ["mangaread.org"] }
+  ];
   var CKUrlBuilder = class {
     constructor(baseUrl) {
       this.parameters = [];
@@ -904,6 +913,16 @@ var _Sources = (() => {
   }
   function slugify(title) {
     return title.toLowerCase().replace(/['']/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  }
+  function foldTitle(raw) {
+    return (raw ?? "").replace(/[‘’ʼ´`]/g, "'").replace(/[“”]/g, '"').replace(/[‐-―−]/g, "-").replace(/&amp;/g, "&").replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').toLowerCase().replace(/[^a-z0-9]+/g, "");
+  }
+  function titlesMatch(a, b) {
+    const left = foldTitle(a);
+    return left.length > 0 && left === foldTitle(b);
+  }
+  function matchByTitle(rows, wanted, titlesOf) {
+    return rows.find((row) => titlesOf(row).some((candidate) => titlesMatch(candidate, wanted)));
   }
 
   // src/ComicK/ComicKParser.ts
@@ -1329,11 +1348,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       );
       const rows = found?.data ?? [];
       if (rows.length === 0) return void 0;
-      const wanted = title.toLowerCase().trim();
-      const exact = rows.find(
-        (row) => row.title?.toLowerCase().trim() === wanted || (row.alt_titles ?? []).some((t) => t?.toLowerCase().trim() === wanted)
-      );
-      return (exact ?? rows[0])?.slug;
+      return matchByTitle(rows, title, (row) => [row.title, ...row.alt_titles ?? []])?.slug;
     },
     async coverage(ctx, { key }) {
       const list = await ctx.fetchJson(
@@ -1402,7 +1417,101 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       return files.map((file) => `${base}/${folder}/${hash}/${file}`);
     }
   };
-  var PROVIDERS = [asuraScans, comickMirror, mangaDex];
+  function sameChapter(a, b) {
+    const left = Number(a);
+    const right = Number(b);
+    return !isNaN(left) && !isNaN(right) && left === right;
+  }
+  async function flameData(ctx, path) {
+    const html = await ctx.fetchText(`${FLAME_SITE}${path}`);
+    return parseJsonScript(ctx.cheerio, html, "#__NEXT_DATA__");
+  }
+  var flameComics = {
+    id: "flame",
+    name: "Flame Comics",
+    async resolve(ctx, { title }) {
+      if (!title) return void 0;
+      const all = await ctx.fetchJson(`${FLAME_SITE}/api/series`);
+      const hit = matchByTitle(all ?? [], title, (row) => [row.label]);
+      return hit ? String(hit.id) : void 0;
+    },
+    async coverage(ctx, { key }) {
+      const data = await flameData(ctx, `/series/${key}`);
+      const numbers = (data?.props?.pageProps?.chapters ?? []).map((row) => Number(row.chapter)).filter((n) => !isNaN(n));
+      return numbers.length > 0 ? { newest: Math.max(...numbers) } : void 0;
+    },
+    async pages(ctx, { key, chap }) {
+      const listing = await flameData(ctx, `/series/${key}`);
+      const row = (listing?.props?.pageProps?.chapters ?? []).find((c) => sameChapter(c.chapter, chap));
+      if (!row?.token) return [];
+      const detail = await flameData(ctx, `/series/${key}/${row.token}`);
+      const images = detail?.props?.pageProps?.chapter?.images;
+      if (!images) return [];
+      return Object.keys(images).sort((a, b) => Number(a) - Number(b)).map((index) => images[index]?.name).filter((name) => !!name).map((name) => `${FLAME_CDN}/uploads/images/series/${key}/${row.token}/${name}`);
+    }
+  };
+  function madaraImages(ctx, html) {
+    const $ = ctx.cheerio.load(html);
+    const urls = [];
+    $(".reading-content img, .read-container img").each((_, element) => {
+      const node = $(element);
+      const src = node.attr("data-src") ?? node.attr("data-lazy-src") ?? node.attr("src") ?? "";
+      const trimmed = src.trim();
+      if (trimmed && !/logo|avatar|icon|banner|placeholder/i.test(trimmed)) urls.push(trimmed);
+    });
+    return urls;
+  }
+  function madaraChapters(ctx, html) {
+    const $ = ctx.cheerio.load(html);
+    const found = [];
+    const seen = /* @__PURE__ */ new Set();
+    $(".wp-manga-chapter a, .listing-chapters_wrap a, li.wp-manga-chapter > a").each((_, element) => {
+      const href = ($(element).attr("href") ?? "").trim();
+      if (!href || seen.has(href)) return;
+      seen.add(href);
+      const match = /chapter[-_ ]?(\d+(?:[.-]\d+)?)/i.exec(href);
+      if (match?.[1]) found.push({ url: href, chap: match[1].replace("-", ".") });
+    });
+    return found;
+  }
+  function madaraProvider(entry) {
+    return {
+      id: entry.id,
+      name: entry.name,
+      async resolve(ctx, { title }) {
+        if (!title) return void 0;
+        const html = await ctx.fetchText(
+          `${entry.site}/?s=${encodeURIComponent(title)}&post_type=wp-manga`
+        );
+        const $ = ctx.cheerio.load(html);
+        let found;
+        $(".post-title h3 a, .post-title h4 a").each((_, element) => {
+          if (found) return;
+          const node = $(element);
+          if (titlesMatch(node.text(), title)) found = (node.attr("href") ?? "").trim() || void 0;
+        });
+        return found;
+      },
+      async coverage(ctx, { key }) {
+        const chapters = madaraChapters(ctx, await ctx.fetchText(key));
+        const numbers = chapters.map((c) => Number(c.chap)).filter((n) => !isNaN(n));
+        return numbers.length > 0 ? { newest: Math.max(...numbers) } : void 0;
+      },
+      async pages(ctx, { key, chap }) {
+        const chapters = madaraChapters(ctx, await ctx.fetchText(key));
+        const row = chapters.find((c) => sameChapter(c.chap, chap));
+        if (!row) return [];
+        return madaraImages(ctx, await ctx.fetchText(row.url));
+      }
+    };
+  }
+  var PROVIDERS = [
+    asuraScans,
+    flameComics,
+    ...MADARA_SITES.map(madaraProvider),
+    comickMirror,
+    mangaDex
+  ];
   function providerById(id) {
     return PROVIDERS.find((p) => p.id === id);
   }
@@ -2659,12 +2768,20 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
 
   // src/ComicK/ComicK.ts
   var GENRES = genres_default;
+  async function refererFor(url, stateManager) {
+    if (url.includes("asurascans.com")) return ASURA_SITE;
+    if (url.includes("flamecomics.xyz")) return FLAME_SITE;
+    if (url.includes("comick.dev")) return CK_SITE;
+    const madara = MADARA_SITES.find((entry) => entry.hosts.some((host) => url.includes(host)));
+    if (madara) return madara.site;
+    return await getMirror(stateManager);
+  }
   var ComicKInfo = {
     author: "Joshua",
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "4.0.0",
+    version: "5.0.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2675,7 +2792,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var SHELF_PAGE_SIZE = 20;
   var CHAPTER_PAGE_SIZE = 500;
   var MAX_CHAPTER_PAGES = 250;
-  var SELECTION_VERSION = 4;
+  var SELECTION_VERSION = 5;
   var HEAVY_CHAPTER = 60;
   var RATE_LIMIT_RETRIES = 2;
   var RATE_LIMIT_BACKOFF_MS = 1500;
@@ -2791,8 +2908,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
               "user-agent": await this.requestManager.getDefaultUserAgent()
             };
             if (!url.includes("mangadex.org")) {
-              const origin = url.includes("asurascans.com") ? ASURA_SITE : url.includes("comick.dev") ? CK_SITE : await getMirror(this.stateManager);
-              headers["referer"] = `${origin}/`;
+              headers["referer"] = `${await refererFor(url, this.stateManager)}/`;
             }
             request.headers = headers;
             return request;
@@ -3205,6 +3321,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       const { chap, lang, group } = decodeChapterId(chapterId);
       const ctx = await this.providerContext();
       const params = { mangaId, chap, lang, group };
+      await this.wipedStaleCaches();
       const binding = await getBinding(this.stateManager, mangaId);
       if (binding) {
         const pinned = providerById(binding.p);
@@ -3271,6 +3388,21 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       }
       return void 0;
     }
+    /**
+     * Drops cached choices that were made under older rules, and reports
+     * whether it did. Provider bindings go with the group choice: a series
+     * pinned to the mirror before Asura, Flame and the Madara sites existed
+     * would otherwise keep loading from the mirror forever, which is the
+     * stale-pin problem that kept chapters fragmented long after the fix.
+     */
+    async wipedStaleCaches() {
+      const stamp = Number(await this.stateManager.retrieve("selection_version") ?? 0);
+      if (stamp === SELECTION_VERSION) return false;
+      await this.stateManager.store("group_choice", {});
+      await this.stateManager.store("provider_bindings", {});
+      await this.stateManager.store("selection_version", SELECTION_VERSION);
+      return true;
+    }
     async providerContext() {
       return {
         fetchJson: this.fetchJson.bind(this),
@@ -3280,12 +3412,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         preferredGroups: await getPreferredGroups(this.stateManager),
         dataSaver: await getDataSaver(this.stateManager),
         getGroupChoice: async (mangaId) => {
-          const stamp = Number(await this.stateManager.retrieve("selection_version") ?? 0);
-          if (stamp !== SELECTION_VERSION) {
-            await this.stateManager.store("group_choice", {});
-            await this.stateManager.store("selection_version", SELECTION_VERSION);
-            return void 0;
-          }
+          if (await this.wipedStaleCaches()) return void 0;
           const map = await this.stateManager.retrieve("group_choice") ?? {};
           return map[mangaId];
         },
