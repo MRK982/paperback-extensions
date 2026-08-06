@@ -15,6 +15,7 @@ import {
     CK_DEMOGRAPHICS,
     bestEnglishTitle,
     coverUrl,
+    hasEnglishTitle,
     encodeChapterId,
     groupsMatch,
     mapStatus,
@@ -31,6 +32,18 @@ export interface ListFilterOptions {
     requireCover?: boolean
     /** Show the recognisable English name instead of ComicK's default title. */
     preferEnglishTitles?: boolean
+    /**
+     * Drop entries with no English title at all. These are romanisations
+     * like "Geu Angnyeo reul Josimhaseyo!" - unreadable if you do not speak
+     * the language, and impossible to judge from the shelf.
+     */
+    requireEnglishTitle?: boolean
+    /**
+     * Drop entries below this follower count. The single most effective
+     * quality signal measured: series worth reading sit at 40,000-200,000
+     * followers, while shelf filler sits at 10-60.
+     */
+    minFollows?: number
 }
 
 /**
@@ -62,6 +75,8 @@ export function parseSearchList(items: CKSearchItem[], options: ListFilterOption
 
         const cover = coverUrl(item.md_covers?.[0]?.b2key)
         if (options.requireCover && !cover) continue
+        if (options.requireEnglishTitle && !hasEnglishTitle(item.md_titles)) continue
+        if (options.minFollows && (item.user_follow_count ?? 0) < options.minFollows) continue
 
         seen.add(item.hid)
 

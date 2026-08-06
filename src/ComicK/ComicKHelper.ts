@@ -239,6 +239,13 @@ export function bestEnglishTitle(
     return spelled?.title ?? fallback
 }
 
+/** True when ComicK has any English title on record for this series. */
+export function hasEnglishTitle(
+    titles: { title: string, lang?: string }[] | undefined
+): boolean {
+    return (titles ?? []).some(t => t?.title?.trim() && (t.lang === 'en' || t.lang === 'en-us'))
+}
+
 export function slugify(title: string): string {
     return title
         .toLowerCase()

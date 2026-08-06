@@ -73,7 +73,9 @@ import {
     getLockProvider,
     getPreferOwnGroups,
     getPreferredGroups,
+    getMinFollows,
     getPreferEnglishTitles,
+    getRequireEnglishTitle,
     getPreferredOrigin,
     getMinChapters,
     getMirror,
@@ -95,7 +97,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '1.6.0',
+    version: '2.0.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -164,12 +166,12 @@ interface Shelf {
 
 const SHELVES: Shelf[] = [
     {
-        id: 'trend_week',
-        title: 'Trending This Month',
+        id: 'popular',
+        title: (ctx) => `Most Followed ${ORIGIN_LABEL[ctx.origin] ?? 'Series'}`,
         type: HomeSectionType.featured,
         paged: true,
         url: (page, ctx) => shelf()
-            .addQuery('time', 30).addQuery('sort', 'view')
+            .addQuery('sort', 'follow')
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
             .addQuery('minimum', ctx.minChapters || undefined)
             .addQuery('content_rating', ctx.ratings)
@@ -177,27 +179,31 @@ const SHELVES: Shelf[] = [
             .addQuery('page', page).build()
     },
     {
-        id: 'trend_month',
-        title: 'Trending - Last 3 Months',
+        id: 'top_rated',
+        title: 'Highest Rated',
         type: HomeSectionType.singleRowNormal,
         paged: true,
         url: (page, ctx) => shelf()
-            .addQuery('time', 90).addQuery('sort', 'view')
+            .addQuery('sort', 'rating')
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
-            .addQuery('minimum', ctx.minChapters || undefined)
+            .addQuery('minimum', Math.max(100, ctx.minChapters))
             .addQuery('content_rating', ctx.ratings)
             .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
     },
     {
-        id: 'trend_halfyear',
-        title: 'Trending This Year',
+        id: 'long_runners',
+        title: '75+ Chapters',
         type: HomeSectionType.singleRowNormal,
         paged: true,
+        // Sorted by views, not follows: follows would return the same list as
+        // the Most Followed shelf, since nearly everything popular is already
+        // past 75 chapters. Avoid sort=average_rating entirely - unrated
+        // series all sit at 5.16 and swamp it.
         url: (page, ctx) => shelf()
-            .addQuery('time', 365).addQuery('sort', 'view')
+            .addQuery('sort', 'view')
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
-            .addQuery('minimum', ctx.minChapters || undefined)
+            .addQuery('minimum', Math.max(75, ctx.minChapters))
             .addQuery('content_rating', ctx.ratings)
             .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
@@ -207,19 +213,6 @@ const SHELVES: Shelf[] = [
         title: 'More Like What You Like',
         type: HomeSectionType.singleRowNormal,
         paged: false
-    },
-    {
-        id: 'long_manhua',
-        title: (ctx) => `Long ${ORIGIN_LABEL[ctx.origin] ?? 'Series'}, Highly Rated`,
-        type: HomeSectionType.singleRowNormal,
-        paged: true,
-        url: (page, ctx) => shelf()
-            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
-            .addQuery('minimum', Math.max(100, ctx.minChapters))
-            .addQuery('sort', 'rating')
-            .addQuery('content_rating', ctx.ratings)
-            .addQuery('excludes', ctx.hiddenGenres)
-            .addQuery('page', page).build()
     },
     {
         id: 'completed_epics',
@@ -786,7 +779,9 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             minChapters: await getMinChapters(this.stateManager),
             staleMonths: await getStaleMonths(this.stateManager),
             requireCover: await getRequireCover(this.stateManager),
-            preferEnglishTitles: await getPreferEnglishTitles(this.stateManager)
+            preferEnglishTitles: await getPreferEnglishTitles(this.stateManager),
+            requireEnglishTitle: await getRequireEnglishTitle(this.stateManager),
+            minFollows: await getMinFollows(this.stateManager)
         }
     }
 

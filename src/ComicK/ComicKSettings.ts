@@ -64,6 +64,24 @@ export async function getPreferEnglishTitles(stateManager: SourceStateManager): 
     return (await stateManager.retrieve('prefer_english_titles') as boolean) ?? true
 }
 
+/**
+ * Hide entries with no English title on record - romanisations like
+ * "Geu Angnyeo reul Josimhaseyo!" that cannot be judged from a shelf.
+ */
+export async function getRequireEnglishTitle(stateManager: SourceStateManager): Promise<boolean> {
+    return (await stateManager.retrieve('require_english_title') as boolean) ?? true
+}
+
+/**
+ * Follower floor. The strongest quality signal in the data: series worth
+ * reading sit at 40,000-200,000 followers, shelf filler at 10-60.
+ */
+export async function getMinFollows(stateManager: SourceStateManager): Promise<number> {
+    const value = await stateManager.retrieve('min_follows')
+    const parsed = Number(value)
+    return isNaN(parsed) || parsed < 0 ? 1000 : Math.floor(parsed)
+}
+
 export async function getShowAltTitles(stateManager: SourceStateManager): Promise<boolean> {
     return (await stateManager.retrieve('show_alt_titles') as boolean) ?? true
 }
@@ -301,6 +319,27 @@ export function sourceSettings(stateManager: SourceStateManager) {
                                 set: async (newValue) => { await stateManager.store('language', Array.isArray(newValue) ? newValue[0] : newValue) }
                             }),
                             allowsMultiselect: false
+                        }),
+
+                        App.createDUIStepper({
+                            id: 'min_follows',
+                            label: 'Minimum followers',
+                            min: 0,
+                            max: 100000,
+                            step: 1000,
+                            value: App.createDUIBinding({
+                                get: async () => getMinFollows(stateManager),
+                                set: async (newValue) => { await stateManager.store('min_follows', newValue) }
+                            })
+                        }),
+
+                        App.createDUISwitch({
+                            id: 'require_english_title',
+                            label: 'English titles only',
+                            value: App.createDUIBinding({
+                                get: async () => getRequireEnglishTitle(stateManager),
+                                set: async (newValue) => { await stateManager.store('require_english_title', newValue) }
+                            })
                         }),
 
                         App.createDUISwitch({
