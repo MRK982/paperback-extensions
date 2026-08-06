@@ -878,6 +878,25 @@ var _Sources = (() => {
     if (best && bestScore >= Math.min(2, tokens.length)) return best;
     return bestEnglishTitle(fallback, titles);
   }
+  var CONTRACTIONS = /* @__PURE__ */ new Set(["s", "t", "d", "m", "ll", "re", "ve"]);
+  var SMALL_WORDS = /* @__PURE__ */ new Set(["a", "an", "and", "of", "the", "to", "in", "is", "for", "on", "at", "with"]);
+  function titleFromSlug(slug) {
+    const cleaned = slug.replace(/^\d+-/, "").replace(/-\d+$/, "");
+    const words = [];
+    for (const raw of cleaned.split("-")) {
+      if (!raw) continue;
+      if (CONTRACTIONS.has(raw) && words.length > 0) {
+        words[words.length - 1] += "'" + raw;
+        continue;
+      }
+      if (raw.length <= 3 && !/[aeiou]/.test(raw)) {
+        words.push(raw.toUpperCase());
+        continue;
+      }
+      words.push(SMALL_WORDS.has(raw) && words.length > 0 ? raw : raw.charAt(0).toUpperCase() + raw.slice(1));
+    }
+    return words.join(" ");
+  }
   function hasEnglishTitle(titles) {
     return (titles ?? []).some((t) => t?.title?.trim() && (t.lang === "en" || t.lang === "en-us"));
   }
@@ -912,7 +931,12 @@ var _Sources = (() => {
       const rating = item.bayesian_rating ?? item.rating;
       const parts = [];
       if (chapters > 0) parts.push(`${chapters} ch`);
-      if (rating) parts.push(`\u2605 ${Number(rating).toFixed(1)}`);
+      if (rating) {
+        parts.push(`\u2605 ${Number(rating).toFixed(1)}`);
+      } else if (item.user_follow_count) {
+        const follows = item.user_follow_count;
+        parts.push(follows >= 1e3 ? `${Math.round(follows / 1e3)}k followers` : `${follows} followers`);
+      }
       const displayTitle = options.preferEnglishTitles === false ? item.title : titleForQuery(query, item.title, item.md_titles);
       results.push(App.createPartialSourceManga({
         mangaId: item.hid,
@@ -1372,6 +1396,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     const raw = await stateManager.retrieve("hidden_genres") ?? "ecchi";
     return raw.split(",").map((g) => g.trim().toLowerCase()).filter((g) => g.length > 0);
   }
+  async function getBlockedGenres(stateManager) {
+    const raw = await stateManager.retrieve("blocked_genres") ?? "yaoi, boys-love, shounen-ai, yuri, girls-love, shoujo-ai";
+    return raw.split(",").map((g) => g.trim().toLowerCase()).filter((g) => g.length > 0);
+  }
   async function getRequireCover(stateManager) {
     return await stateManager.retrieve("require_cover") ?? true;
   }
@@ -1404,10 +1432,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     const map = await stateManager.retrieve("identity_map") ?? {};
     return map[mangaId];
   }
-  async function cacheIdentity(stateManager, mangaId, slug, title) {
-    if (!slug && !title) return;
+  async function cacheIdentity(stateManager, mangaId, slug, title, hid) {
+    if (!slug && !title && !hid) return;
     const map = await stateManager.retrieve("identity_map") ?? {};
-    map[mangaId] = { slug, title };
+    map[mangaId] = { ...map[mangaId] ?? {}, slug, title, hid };
     await stateManager.store("identity_map", map);
   }
   var LANGUAGES = {
@@ -1586,6 +1614,16 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
                   }
                 }),
                 allowsMultiselect: false
+              }),
+              App.createDUIInputField({
+                id: "blocked_genres",
+                label: "Never show (search too)",
+                value: App.createDUIBinding({
+                  get: async () => await stateManager.retrieve("blocked_genres") ?? "yaoi, boys-love, shounen-ai, yuri, girls-love, shoujo-ai",
+                  set: async (newValue) => {
+                    await stateManager.store("blocked_genres", newValue);
+                  }
+                })
               }),
               App.createDUIInputField({
                 id: "hidden_genres",
@@ -2529,7 +2567,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "2.1.0",
+    version: "2.5.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2549,37 +2587,32 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     }
   };
   var LENGTH_BUCKETS = [20, 50, 100, 200, 300, 500];
-  var ORIGIN_LABEL = {
-    kr: "Manhwa",
-    cn: "Manhua",
-    jp: "Manga",
-    all: "Series"
-  };
+  var byFollows = (a, b) => (b.user_follow_count ?? 0) - (a.user_follow_count ?? 0);
+  var byUpdated = (a, b) => Date.parse(b.uploaded_at ?? "") - Date.parse(a.uploaded_at ?? "");
   var SHELVES = [
     {
-      id: "popular",
-      title: (ctx) => `Most Followed ${ORIGIN_LABEL[ctx.origin] ?? "Series"}`,
+      id: "scanlator",
+      title: "From Your Scanlators",
       type: import_types.HomeSectionType.featured,
       paged: true,
-      url: (page, ctx) => shelf().addQuery("sort", "follow").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+      pool: (items) => [...items].sort(byFollows)
     },
     {
-      id: "top_rated",
-      title: "Highest Rated",
+      id: "scanlator_updated",
+      title: "Just Updated",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => shelf().addQuery("sort", "rating").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(100, ctx.minChapters)).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+      pool: (items) => [...items].sort(byUpdated)
     },
     {
+      // Ordered by length, not followers: sorting by followers would repeat
+      // the first shelf almost exactly, since anything popular is already
+      // well past 75 chapters.
       id: "long_runners",
       title: "75+ Chapters",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      // Sorted by views, not follows: follows would return the same list as
-      // the Most Followed shelf, since nearly everything popular is already
-      // past 75 chapters. Avoid sort=average_rating entirely - unrated
-      // series all sit at 5.16 and swamp it.
-      url: (page, ctx) => shelf().addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(75, ctx.minChapters)).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+      pool: (items) => items.filter((i) => (i.last_chapter ?? 0) >= 75).sort((a, b) => (b.last_chapter ?? 0) - (a.last_chapter ?? 0))
     },
     {
       id: "recommended",
@@ -2588,25 +2621,20 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       paged: false
     },
     {
-      id: "completed_epics",
-      title: "Completed Epics",
+      id: "scanlator_completed",
+      title: "Completed",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => shelf().addQuery("status", 2).addQuery("completed", "true").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(200, ctx.minChapters)).addQuery("sort", "user_follow_count").addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+      pool: (items) => items.filter((i) => i.status === 2).sort(byFollows)
     },
     {
-      id: "proven_new",
-      title: "Proven Newcomers",
+      // The only shelf that reaches beyond the reader's scanlators, so the
+      // catalogue is not a closed loop. Still origin- and quality-filtered.
+      id: "top_rated",
+      title: "Highest Rated Elsewhere",
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
-      url: (page, ctx) => shelf().addQuery("from", (/* @__PURE__ */ new Date()).getFullYear() - 2).addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(40, ctx.minChapters)).addQuery("sort", "follow").addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
-    },
-    {
-      id: "latest",
-      title: "Latest Updates",
-      type: import_types.HomeSectionType.singleRowNormal,
-      paged: true,
-      url: (page, ctx) => shelf().addQuery("sort", "uploaded").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+      url: (page, ctx) => shelf().addQuery("sort", "rating").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", Math.max(100, ctx.minChapters)).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     }
   ];
   function search(limit = PAGE_SIZE) {
@@ -2764,7 +2792,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       for (const tag of query.excludedTags ?? []) {
         if (tag.id.startsWith("genre:")) excludedGenres.push(tag.id.slice("genre:".length));
       }
-      const url = search().addQuery("q", query.title?.trim()).addQuery("genres", includedGenres).addQuery("excludes", excludedGenres).addQuery("country", countries).addQuery("demographic", demographics).addQuery("status", status).addQuery("minimum", minimum > 0 ? minimum : void 0).addQuery("content_rating", ratings).addQuery("sort", sort).addQuery("page", page).build();
+      const url = search().addQuery("q", query.title?.trim()).addQuery("genres", includedGenres).addQuery("excludes", [...excludedGenres, ...await getBlockedGenres(this.stateManager)]).addQuery("country", countries).addQuery("demographic", demographics).addQuery("status", status).addQuery("minimum", minimum > 0 ? minimum : void 0).addQuery("content_rating", ratings).addQuery("sort", sort).addQuery("page", page).build();
       const items = await this.fetchJson(url);
       const rows = Array.isArray(items) ? items : [];
       return App.createPagedResults({
@@ -2781,15 +2809,33 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         minChapters: options.minChapters,
         ratings: await getContentRatings(this.stateManager),
         origin: await getPreferredOrigin(this.stateManager),
-        hiddenGenres: await getHiddenGenres(this.stateManager)
+        hiddenGenres: [
+          ...await getHiddenGenres(this.stateManager),
+          ...await getBlockedGenres(this.stateManager)
+        ],
+        preferredGroups: await getPreferredGroups(this.stateManager)
       };
+      this.poolCache = void 0;
+      const pool = SHELVES.some((sh) => sh.pool) ? await this.scanlatorPool(ctx) : [];
       const promises = [];
       for (const shelf2 of SHELVES) {
         promises.push(
           (async () => {
             let items = [];
             try {
-              items = shelf2.id === "recommended" ? await this.recommendationItems(options) : parseSearchList(await this.fetchJson(shelf2.url(1, ctx)) ?? [], options);
+              if (shelf2.id === "recommended") {
+                items = await this.recommendationItems(options);
+              } else if (shelf2.pool) {
+                items = parseSearchList(
+                  shelf2.pool(pool).slice(0, SHELF_PAGE_SIZE),
+                  { ...options, requireEnglishTitle: false }
+                );
+              } else {
+                items = parseSearchList(
+                  await this.fetchJson(shelf2.url(1, ctx)) ?? [],
+                  options
+                );
+              }
             } catch {
               items = [];
             }
@@ -2809,15 +2855,28 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     }
     async getViewMoreItems(homepageSectionId, metadata) {
       const shelf2 = SHELVES.find((s) => s.id === homepageSectionId);
-      if (!shelf2?.url) return App.createPagedResults({ results: [] });
+      if (!shelf2 || !shelf2.url && !shelf2.pool) return App.createPagedResults({ results: [] });
       const page = metadata?.page ?? 1;
       const options = await this.filterOptions();
       const ctx = {
         minChapters: options.minChapters,
         ratings: await getContentRatings(this.stateManager),
         origin: await getPreferredOrigin(this.stateManager),
-        hiddenGenres: await getHiddenGenres(this.stateManager)
+        hiddenGenres: [
+          ...await getHiddenGenres(this.stateManager),
+          ...await getBlockedGenres(this.stateManager)
+        ],
+        preferredGroups: await getPreferredGroups(this.stateManager)
       };
+      if (shelf2.pool) {
+        const pool = shelf2.pool(await this.scanlatorPool(ctx));
+        const from = (page - 1) * SHELF_PAGE_SIZE;
+        const slice = pool.slice(from, from + SHELF_PAGE_SIZE);
+        return App.createPagedResults({
+          results: parseSearchList(slice, { ...options, requireEnglishTitle: false }),
+          metadata: from + SHELF_PAGE_SIZE < pool.length ? { page: page + 1 } : void 0
+        });
+      }
       const items = await this.fetchJson(shelf2.url(page, ctx));
       const rows = Array.isArray(items) ? items : [];
       const results = parseSearchList(rows, options);
@@ -2830,6 +2889,86 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
      * Merges ComicK's community recommendations across the user's seed
      * series, ranked by net vote score, minus the seeds themselves.
      */
+    /**
+     * The reader's preferred scanlators' own catalogues, merged and ranked by
+     * followers. ComicK credits every chapter to a group, so /group/{slug}
+     * gives Asura's real library without touching their Cloudflare-walled
+     * site. Their entries carry no md_titles, so display names are derived
+     * from the slug, which encodes the English title.
+     */
+    /**
+     * The reader's preferred scanlators' catalogues, merged.
+     *
+     * ComicK credits every chapter to a group, so /group/{slug} is Asura's
+     * real library - without touching their Cloudflare-walled site. Fetched
+     * once and reused by every pool shelf, so six shelves cost two requests,
+     * not twelve. Their entries carry no md_titles, so display names come
+     * from the slug, which encodes the English title.
+     */
+    async scanlatorPool(ctx) {
+      if (this.poolCache) return this.poolCache;
+      const groups = ctx.preferredGroups.slice(0, 2);
+      const merged = /* @__PURE__ */ new Map();
+      for (const group of groups) {
+        const slug = await this.groupSlug(group);
+        if (!slug) continue;
+        let response;
+        try {
+          response = await this.fetchJson(
+            new CKUrlBuilder(CK_API).addPath("group").addPath(slug).build()
+          );
+        } catch {
+          continue;
+        }
+        for (const comic of response?.comics ?? []) {
+          if (!comic?.slug || merged.has(comic.slug)) continue;
+          if (ctx.origin !== "all" && comic.country && comic.country !== ctx.origin) continue;
+          merged.set(comic.slug, {
+            // No hid here; the slug resolves the series and is turned
+            // into a hid before the chapters endpoint sees it.
+            hid: comic.slug,
+            slug: comic.slug,
+            title: titleFromSlug(comic.slug) || comic.title,
+            country: comic.country,
+            status: comic.status,
+            last_chapter: comic.last_chapter,
+            user_follow_count: comic.user_follow_count,
+            uploaded_at: comic.uploaded_at,
+            md_covers: comic.md_covers
+          });
+        }
+      }
+      this.poolCache = [...merged.values()];
+      return this.poolCache;
+    }
+    /**
+     * Resolves a scanlator name to its ComicK group slug - "asurascans" is
+     * filed as "asura", "flamecomics" as "flame-comics".
+     *
+     * The search ranks fuzzily and will happily return a different group:
+     * querying "Lagoonscans" returns Orionscans as the top hit. Candidates
+     * are therefore gated on the same name matcher used elsewhere, and the
+     * result is cached so this costs one request per group, once.
+     */
+    async groupSlug(name) {
+      const cache = await this.stateManager.retrieve("group_slugs") ?? {};
+      const key = groupKey(name);
+      if (cache[key]) return cache[key];
+      let matches = [];
+      try {
+        matches = await this.fetchJson(
+          new CKUrlBuilder(CK_API).addPath("v1.0").addPath("search").addQuery("type", "group").addQuery("q", name).addQuery("limit", 5).build()
+        );
+      } catch {
+        return void 0;
+      }
+      const viable = (Array.isArray(matches) ? matches : []).filter((m) => m?.slug && (groupsMatch(m.title, name) || groupsMatch(m.slug, name))).sort((a, b) => (b.chapter_count ?? 0) - (a.chapter_count ?? 0));
+      const best = viable[0]?.slug;
+      if (!best) return void 0;
+      cache[key] = best;
+      await this.stateManager.store("group_slugs", cache);
+      return best;
+    }
     async recommendationItems(options) {
       const seeds = await getSeeds(this.stateManager);
       if (seeds.length === 0) return [];
@@ -2875,7 +3014,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         new CKUrlBuilder(CK_API).addPath("comic").addPath(mangaId).build()
       );
       if (!response?.comic) throw new Error(`Could not load series "${mangaId}" from ComicK.`);
-      await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title);
+      await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title, response.comic.hid);
       return parseComicDetails(
         response,
         await getShowAltTitles(this.stateManager),
@@ -2889,12 +3028,13 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
      * -------------------------------------------------------------- */
     async getChapters(mangaId) {
       const language = await getLanguage(this.stateManager);
+      const seriesId = await this.canonicalId(mangaId);
       const rows = [];
       let page = 1;
       let total = Infinity;
       while (rows.length < total && page <= MAX_CHAPTER_PAGES) {
         const batch = await this.fetchJson(
-          new CKUrlBuilder(CK_API).addPath("comic").addPath(mangaId).addPath("chapters").addQuery("lang", language).addQuery("page", page).addQuery("limit", CHAPTER_PAGE_SIZE).build()
+          new CKUrlBuilder(CK_API).addPath("comic").addPath(seriesId).addPath("chapters").addQuery("lang", language).addQuery("page", page).addQuery("limit", CHAPTER_PAGE_SIZE).build()
         );
         const chapters2 = batch?.chapters ?? [];
         if (chapters2.length === 0) break;
@@ -2977,6 +3117,23 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
           await this.stateManager.store("group_choice", map);
         }
       };
+    }
+    /**
+     * The chapters endpoint accepts only the hid - passing a slug returns an
+     * empty list rather than an error. Entries sourced from /group/{slug}
+     * carry slugs, so they are resolved (and cached) before use.
+     */
+    async canonicalId(mangaId) {
+      if (!mangaId.includes("-")) return mangaId;
+      const cached = await getCachedIdentity(this.stateManager, mangaId);
+      if (cached?.hid) return cached.hid;
+      const details = await this.fetchJson(
+        new CKUrlBuilder(CK_API).addPath("comic").addPath(mangaId).build()
+      );
+      const hid = details?.comic?.hid;
+      if (!hid) throw new Error(`Could not resolve series "${mangaId}".`);
+      await cacheIdentity(this.stateManager, mangaId, details.comic.slug, details.comic.title, hid);
+      return hid;
     }
     /** Official slug + title, from cache when the series page loaded it. */
     async identityFor(mangaId) {
