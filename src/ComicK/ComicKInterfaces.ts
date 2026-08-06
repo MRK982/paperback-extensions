@@ -114,6 +114,30 @@ export interface CKChapterList {
     limit?: number
 }
 
+/** /v1.0/search?type=group - resolves a scanlator name to its slug. */
+export interface CKGroupSearchItem {
+    title: string
+    slug: string
+    chapter_count?: number
+    sml?: number
+}
+
+/** /group/{slug} - a scanlator's catalogue. Carries no md_titles. */
+export interface CKGroupResponse {
+    comics?: {
+        title: string
+        slug: string
+        country?: string
+        last_chapter?: number | null
+        user_follow_count?: number
+        status?: number
+        uploaded_at?: string | null
+        md_covers?: CKCover[]
+    }[]
+    group?: { title?: string, slug?: string }
+    total?: number
+}
+
 /** Static taxonomy shipped in external/genres.json, built from /genre/ */
 export interface CKGenre {
     slug: string

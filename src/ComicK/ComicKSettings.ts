@@ -191,15 +191,15 @@ export async function setBinding(stateManager: SourceStateManager, mangaId: stri
  * Official slug + title, remembered when details are loaded so that the
  * first chapter read does not have to re-fetch the same series document.
  */
-export async function getCachedIdentity(stateManager: SourceStateManager, mangaId: string): Promise<{ slug?: string, title?: string } | undefined> {
-    const map = (await stateManager.retrieve('identity_map') as Record<string, { slug?: string, title?: string }>) ?? {}
+export async function getCachedIdentity(stateManager: SourceStateManager, mangaId: string): Promise<{ slug?: string, title?: string, hid?: string } | undefined> {
+    const map = (await stateManager.retrieve('identity_map') as Record<string, { slug?: string, title?: string, hid?: string }>) ?? {}
     return map[mangaId]
 }
 
-export async function cacheIdentity(stateManager: SourceStateManager, mangaId: string, slug?: string, title?: string): Promise<void> {
-    if (!slug && !title) return
-    const map = (await stateManager.retrieve('identity_map') as Record<string, { slug?: string, title?: string }>) ?? {}
-    map[mangaId] = { slug, title }
+export async function cacheIdentity(stateManager: SourceStateManager, mangaId: string, slug?: string, title?: string, hid?: string): Promise<void> {
+    if (!slug && !title && !hid) return
+    const map = (await stateManager.retrieve('identity_map') as Record<string, { slug?: string, title?: string, hid?: string }>) ?? {}
+    map[mangaId] = { ...(map[mangaId] ?? {}), slug, title, hid }
     await stateManager.store('identity_map', map)
 }
 

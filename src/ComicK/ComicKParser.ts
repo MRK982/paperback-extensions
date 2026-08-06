@@ -90,7 +90,14 @@ export function parseSearchList(
 
         const parts: string[] = []
         if (chapters > 0) parts.push(`${chapters} ch`)
-        if (rating) parts.push(`★ ${Number(rating).toFixed(1)}`)
+        if (rating) {
+            parts.push(`★ ${Number(rating).toFixed(1)}`)
+        } else if (item.user_follow_count) {
+            // The group endpoint carries followers but no rating, so show the
+            // signal that exists rather than an empty subtitle.
+            const follows = item.user_follow_count
+            parts.push(follows >= 1000 ? `${Math.round(follows / 1000)}k followers` : `${follows} followers`)
+        }
 
         const displayTitle = options.preferEnglishTitles === false
             ? item.title

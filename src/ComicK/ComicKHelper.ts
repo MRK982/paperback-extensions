@@ -282,6 +282,47 @@ export function titleForQuery(
     return bestEnglishTitle(fallback, titles)
 }
 
+const SMALL_WORDS = new Set(['a', 'an', 'and', 'of', 'the', 'to', 'in', 'is', 'for', 'on', 'at', 'with'])
+
+/**
+ * Derives a readable English title from a ComicK slug.
+ *
+ * The group endpoint returns no md_titles, so romanised names like
+ * "Muhanui Mabeopsa" have nothing to fall back on - but the slug is built
+ * from the English name: 01-infinite-mage, 00-solo-leveling,
+ * 03-return-of-the-iron-blooded-hound. Leading sort prefixes and trailing
+ * disambiguators are stripped.
+ */
+export function titleFromSlug(slug: string): string {
+    const cleaned = slug
+        .replace(/^\d+-/, '')
+        .replace(/-\d+$/, '')
+
+    const words: string[] = []
+
+    for (const raw of cleaned.split('-')) {
+        if (!raw) continue
+
+        // "reader-s-viewpoint" -> "Reader's Viewpoint"
+        if (raw === 's' && words.length > 0) {
+            words[words.length - 1] += "'s"
+            continue
+        }
+
+        // Vowel-less short tokens are acronyms: sss -> SSS, ss -> SS.
+        if (raw.length <= 3 && !/[aeiou]/.test(raw)) {
+            words.push(raw.toUpperCase())
+            continue
+        }
+
+        words.push(SMALL_WORDS.has(raw) && words.length > 0
+            ? raw
+            : raw.charAt(0).toUpperCase() + raw.slice(1))
+    }
+
+    return words.join(' ')
+}
+
 /** True when ComicK has any English title on record for this series. */
 export function hasEnglishTitle(
     titles: { title: string, lang?: string }[] | undefined

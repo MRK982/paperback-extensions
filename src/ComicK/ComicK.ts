@@ -27,6 +27,8 @@ import {
     CKChapterList,
     CKComicResponse,
     CKGenre,
+    CKGroupResponse,
+    CKGroupSearchItem,
     CKSearchItem,
     RequestMetadata
 } from './ComicKInterfaces'
@@ -40,7 +42,10 @@ import {
     CK_SORTS,
     CK_STATUS,
     MD_API,
-    decodeChapterId
+    decodeChapterId,
+    groupKey,
+    groupsMatch,
+    titleFromSlug
 } from './ComicKHelper'
 
 import {
@@ -97,7 +102,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '2.1.0',
+    version: '2.2.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -146,6 +151,7 @@ interface ShelfContext {
     ratings: string[]
     origin: string
     hiddenGenres: string[]
+    preferredGroups: string[]
 }
 
 const ORIGIN_LABEL: Record<string, string> = {
@@ -166,9 +172,18 @@ interface Shelf {
 
 const SHELVES: Shelf[] = [
     {
+        // Built from /group/{slug} rather than a search query - see
+        // scanlatorItems(). This is the closest thing to Asura's own front
+        // page: their actual catalogue, ranked by followers.
+        id: 'scanlator',
+        title: 'From Your Scanlators',
+        type: HomeSectionType.featured,
+        paged: false
+    },
+    {
         id: 'popular',
         title: (ctx) => `Most Followed ${ORIGIN_LABEL[ctx.origin] ?? 'Series'}`,
-        type: HomeSectionType.featured,
+        type: HomeSectionType.singleRowNormal,
         paged: true,
         url: (page, ctx) => shelf()
             .addQuery('sort', 'follow')
@@ -474,7 +489,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             minChapters: options.minChapters,
             ratings: await getContentRatings(this.stateManager),
             origin: await getPreferredOrigin(this.stateManager),
-            hiddenGenres: await getHiddenGenres(this.stateManager)
+            hiddenGenres: await getHiddenGenres(this.stateManager),
+            preferredGroups: await getPreferredGroups(this.stateManager)
         }
 
         const promises: Promise<void>[] = []
@@ -486,7 +502,9 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
                     try {
                         items = shelf.id === 'recommended'
                             ? await this.recommendationItems(options)
-                            : parseSearchList(await this.fetchJson<CKSearchItem[]>(shelf.url!(1, ctx)) ?? [], options)
+                            : shelf.id === 'scanlator'
+                                ? await this.scanlatorItems(options, ctx)
+                                : parseSearchList(await this.fetchJson<CKSearchItem[]>(shelf.url!(1, ctx)) ?? [], options)
                     } catch {
                         // One failing shelf must not blank the whole Discover page.
                         items = []
@@ -523,7 +541,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             minChapters: options.minChapters,
             ratings: await getContentRatings(this.stateManager),
             origin: await getPreferredOrigin(this.stateManager),
-            hiddenGenres: await getHiddenGenres(this.stateManager)
+            hiddenGenres: await getHiddenGenres(this.stateManager),
+            preferredGroups: await getPreferredGroups(this.stateManager)
         }
 
         const items = await this.fetchJson<CKSearchItem[]>(shelf.url(page, ctx))
@@ -543,6 +562,103 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
      * Merges ComicK's community recommendations across the user's seed
      * series, ranked by net vote score, minus the seeds themselves.
      */
+    /**
+     * The reader's preferred scanlators' own catalogues, merged and ranked by
+     * followers. ComicK credits every chapter to a group, so /group/{slug}
+     * gives Asura's real library without touching their Cloudflare-walled
+     * site. Their entries carry no md_titles, so display names are derived
+     * from the slug, which encodes the English title.
+     */
+    private async scanlatorItems(options: ListFilterOptions, ctx: ShelfContext): Promise<PartialSourceManga[]> {
+        const groups = ctx.preferredGroups.slice(0, 2)
+        if (groups.length === 0) return []
+
+        const merged = new Map<string, CKSearchItem>()
+
+        for (const group of groups) {
+            const slug = await this.groupSlug(group)
+            if (!slug) continue
+
+            let response: CKGroupResponse | undefined
+            try {
+                response = await this.fetchJson<CKGroupResponse>(
+                    new CKUrlBuilder(CK_API).addPath('group').addPath(slug).build()
+                )
+            } catch {
+                continue
+            }
+
+            for (const comic of response?.comics ?? []) {
+                if (!comic?.slug) continue
+                if (merged.has(comic.slug)) continue
+                if (ctx.origin !== 'all' && comic.country && comic.country !== ctx.origin) continue
+
+                merged.set(comic.slug, {
+                    // The group endpoint has no hid; the slug resolves the
+                    // series just as well on every downstream call.
+                    hid: comic.slug,
+                    slug: comic.slug,
+                    title: titleFromSlug(comic.slug) || comic.title,
+                    country: comic.country,
+                    status: comic.status,
+                    last_chapter: comic.last_chapter,
+                    user_follow_count: comic.user_follow_count,
+                    uploaded_at: comic.uploaded_at,
+                    md_covers: comic.md_covers
+                })
+            }
+        }
+
+        // Capped like every other shelf: 300+ entries is 300+ cover requests
+        // the moment Discover opens, which is what throttles the image CDN.
+        const ranked = [...merged.values()]
+            .sort((a, b) => (b.user_follow_count ?? 0) - (a.user_follow_count ?? 0))
+            .slice(0, SHELF_PAGE_SIZE)
+
+        // Titles here come from the slug, so the English-title requirement
+        // would reject all of them - it only applies to md_titles data.
+        return parseSearchList(ranked, { ...options, requireEnglishTitle: false })
+    }
+
+    /**
+     * Resolves a scanlator name to its ComicK group slug - "asurascans" is
+     * filed as "asura", "flamecomics" as "flame-comics".
+     *
+     * The search ranks fuzzily and will happily return a different group:
+     * querying "Lagoonscans" returns Orionscans as the top hit. Candidates
+     * are therefore gated on the same name matcher used elsewhere, and the
+     * result is cached so this costs one request per group, once.
+     */
+    private async groupSlug(name: string): Promise<string | undefined> {
+        const cache = (await this.stateManager.retrieve('group_slugs') as Record<string, string>) ?? {}
+        const key = groupKey(name)
+        if (cache[key]) return cache[key]
+
+        let matches: CKGroupSearchItem[] = []
+        try {
+            matches = await this.fetchJson<CKGroupSearchItem[]>(
+                new CKUrlBuilder(CK_API).addPath('v1.0').addPath('search')
+                    .addQuery('type', 'group')
+                    .addQuery('q', name)
+                    .addQuery('limit', 5)
+                    .build()
+            )
+        } catch {
+            return undefined
+        }
+
+        const viable = (Array.isArray(matches) ? matches : [])
+            .filter(m => m?.slug && (groupsMatch(m.title, name) || groupsMatch(m.slug, name)))
+            .sort((a, b) => (b.chapter_count ?? 0) - (a.chapter_count ?? 0))
+
+        const best = viable[0]?.slug
+        if (!best) return undefined
+
+        cache[key] = best
+        await this.stateManager.store('group_slugs', cache)
+        return best
+    }
+
     private async recommendationItems(options: ListFilterOptions): Promise<PartialSourceManga[]> {
         const seeds = await getSeeds(this.stateManager)
         if (seeds.length === 0) return []
@@ -608,7 +724,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
 
         // Remember slug/title so the first chapter read can resolve the mirror
         // without re-fetching this same document.
-        await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title)
+        await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title, response.comic.hid)
 
         return parseComicDetails(
             response,
@@ -625,6 +741,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
 
     async getChapters(mangaId: string): Promise<Chapter[]> {
         const language = await getLanguage(this.stateManager)
+        const seriesId = await this.canonicalId(mangaId)
         const rows: CKChapterItem[] = []
 
         // Official ComicK serves up to 500 rows per request and reports the
@@ -636,7 +753,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         while (rows.length < total && page <= MAX_CHAPTER_PAGES) {
             const batch = await this.fetchJson<CKChapterList>(
                 new CKUrlBuilder(CK_API)
-                    .addPath('comic').addPath(mangaId).addPath('chapters')
+                    .addPath('comic').addPath(seriesId).addPath('chapters')
                     .addQuery('lang', language)
                     .addQuery('page', page)
                     .addQuery('limit', CHAPTER_PAGE_SIZE)
@@ -754,6 +871,27 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
                 await this.stateManager.store('group_choice', map)
             }
         }
+    }
+
+    /**
+     * The chapters endpoint accepts only the hid - passing a slug returns an
+     * empty list rather than an error. Entries sourced from /group/{slug}
+     * carry slugs, so they are resolved (and cached) before use.
+     */
+    private async canonicalId(mangaId: string): Promise<string> {
+        if (!mangaId.includes('-')) return mangaId
+
+        const cached = await getCachedIdentity(this.stateManager, mangaId)
+        if (cached?.hid) return cached.hid
+
+        const details = await this.fetchJson<CKComicResponse>(
+            new CKUrlBuilder(CK_API).addPath('comic').addPath(mangaId).build()
+        )
+        const hid = details?.comic?.hid
+        if (!hid) throw new Error(`Could not resolve series "${mangaId}".`)
+
+        await cacheIdentity(this.stateManager, mangaId, details.comic.slug, details.comic.title, hid)
+        return hid
     }
 
     /** Official slug + title, from cache when the series page loaded it. */
