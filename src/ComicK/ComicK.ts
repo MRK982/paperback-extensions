@@ -102,7 +102,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '2.2.0',
+    version: '2.4.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -167,61 +167,47 @@ interface Shelf {
     type: HomeSectionType
     /** Absent for shelves that are not a plain search query. */
     url?: (page: number, ctx: ShelfContext) => string
+    /**
+     * Slices the reader's scanlators' catalogue instead of querying search.
+     * The catalogue is fetched once per Discover load and shared, so every
+     * pool shelf beyond the first is free.
+     */
+    pool?: (items: CKSearchItem[]) => CKSearchItem[]
     paged: boolean
 }
 
+const byFollows = (a: CKSearchItem, b: CKSearchItem): number =>
+    (b.user_follow_count ?? 0) - (a.user_follow_count ?? 0)
+
+const byUpdated = (a: CKSearchItem, b: CKSearchItem): number =>
+    Date.parse(b.uploaded_at ?? '') - Date.parse(a.uploaded_at ?? '')
+
 const SHELVES: Shelf[] = [
     {
-        // Built from /group/{slug} rather than a search query - see
-        // scanlatorItems(). This is the closest thing to Asura's own front
-        // page: their actual catalogue, ranked by followers.
         id: 'scanlator',
         title: 'From Your Scanlators',
         type: HomeSectionType.featured,
-        paged: false
+        paged: true,
+        pool: items => [...items].sort(byFollows)
     },
     {
-        id: 'popular',
-        title: (ctx) => `Most Followed ${ORIGIN_LABEL[ctx.origin] ?? 'Series'}`,
+        id: 'scanlator_updated',
+        title: 'Just Updated',
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        url: (page, ctx) => shelf()
-            .addQuery('sort', 'follow')
-            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
-            .addQuery('minimum', ctx.minChapters || undefined)
-            .addQuery('content_rating', ctx.ratings)
-            .addQuery('excludes', ctx.hiddenGenres)
-            .addQuery('page', page).build()
+        pool: items => [...items].sort(byUpdated)
     },
     {
-        id: 'top_rated',
-        title: 'Highest Rated',
-        type: HomeSectionType.singleRowNormal,
-        paged: true,
-        url: (page, ctx) => shelf()
-            .addQuery('sort', 'rating')
-            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
-            .addQuery('minimum', Math.max(100, ctx.minChapters))
-            .addQuery('content_rating', ctx.ratings)
-            .addQuery('excludes', ctx.hiddenGenres)
-            .addQuery('page', page).build()
-    },
-    {
+        // Ordered by length, not followers: sorting by followers would repeat
+        // the first shelf almost exactly, since anything popular is already
+        // well past 75 chapters.
         id: 'long_runners',
         title: '75+ Chapters',
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        // Sorted by views, not follows: follows would return the same list as
-        // the Most Followed shelf, since nearly everything popular is already
-        // past 75 chapters. Avoid sort=average_rating entirely - unrated
-        // series all sit at 5.16 and swamp it.
-        url: (page, ctx) => shelf()
-            .addQuery('sort', 'view')
-            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
-            .addQuery('minimum', Math.max(75, ctx.minChapters))
-            .addQuery('content_rating', ctx.ratings)
-            .addQuery('excludes', ctx.hiddenGenres)
-            .addQuery('page', page).build()
+        pool: items => items
+            .filter(i => (i.last_chapter ?? 0) >= 75)
+            .sort((a, b) => (b.last_chapter ?? 0) - (a.last_chapter ?? 0))
     },
     {
         id: 'recommended',
@@ -230,42 +216,23 @@ const SHELVES: Shelf[] = [
         paged: false
     },
     {
-        id: 'completed_epics',
-        title: 'Completed Epics',
+        id: 'scanlator_completed',
+        title: 'Completed',
         type: HomeSectionType.singleRowNormal,
         paged: true,
-        url: (page, ctx) => shelf()
-            .addQuery('status', 2).addQuery('completed', 'true')
-            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
-            .addQuery('minimum', Math.max(200, ctx.minChapters))
-            .addQuery('sort', 'user_follow_count')
-            .addQuery('content_rating', ctx.ratings)
-            .addQuery('excludes', ctx.hiddenGenres)
-            .addQuery('page', page).build()
+        pool: items => items.filter(i => i.status === 2).sort(byFollows)
     },
     {
-        id: 'proven_new',
-        title: 'Proven Newcomers',
+        // The only shelf that reaches beyond the reader's scanlators, so the
+        // catalogue is not a closed loop. Still origin- and quality-filtered.
+        id: 'top_rated',
+        title: 'Highest Rated Elsewhere',
         type: HomeSectionType.singleRowNormal,
         paged: true,
         url: (page, ctx) => shelf()
-            .addQuery('from', new Date().getFullYear() - 2)
+            .addQuery('sort', 'rating')
             .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
-            .addQuery('minimum', Math.max(40, ctx.minChapters))
-            .addQuery('sort', 'follow')
-            .addQuery('content_rating', ctx.ratings)
-            .addQuery('excludes', ctx.hiddenGenres)
-            .addQuery('page', page).build()
-    },
-    {
-        id: 'latest',
-        title: 'Latest Updates',
-        type: HomeSectionType.singleRowNormal,
-        paged: true,
-        url: (page, ctx) => shelf()
-            .addQuery('sort', 'uploaded')
-            .addQuery('country', ctx.origin === 'all' ? undefined : ctx.origin)
-            .addQuery('minimum', ctx.minChapters || undefined)
+            .addQuery('minimum', Math.max(100, ctx.minChapters))
             .addQuery('content_rating', ctx.ratings)
             .addQuery('excludes', ctx.hiddenGenres)
             .addQuery('page', page).build()
@@ -286,6 +253,9 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
     constructor(public cheerio: CheerioAPI) { }
 
     stateManager = App.createSourceStateManager()
+
+    /** Scanlator catalogue, shared across shelves within one Discover load. */
+    private poolCache?: CKSearchItem[]
 
     requestManager = App.createRequestManager({
         requestsPerSecond: 3,
@@ -493,6 +463,9 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             preferredGroups: await getPreferredGroups(this.stateManager)
         }
 
+        this.poolCache = undefined
+        const pool = SHELVES.some(sh => sh.pool) ? await this.scanlatorPool(ctx) : []
+
         const promises: Promise<void>[] = []
 
         for (const shelf of SHELVES) {
@@ -500,11 +473,21 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
                 (async () => {
                     let items: PartialSourceManga[] = []
                     try {
-                        items = shelf.id === 'recommended'
-                            ? await this.recommendationItems(options)
-                            : shelf.id === 'scanlator'
-                                ? await this.scanlatorItems(options, ctx)
-                                : parseSearchList(await this.fetchJson<CKSearchItem[]>(shelf.url!(1, ctx)) ?? [], options)
+                        if (shelf.id === 'recommended') {
+                            items = await this.recommendationItems(options)
+                        } else if (shelf.pool) {
+                            // Titles here come from the slug, so the
+                            // English-title requirement would reject them all.
+                            items = parseSearchList(
+                                shelf.pool(pool).slice(0, SHELF_PAGE_SIZE),
+                                { ...options, requireEnglishTitle: false }
+                            )
+                        } else {
+                            items = parseSearchList(
+                                await this.fetchJson<CKSearchItem[]>(shelf.url!(1, ctx)) ?? [],
+                                options
+                            )
+                        }
                     } catch {
                         // One failing shelf must not blank the whole Discover page.
                         items = []
@@ -533,7 +516,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
 
     async getViewMoreItems(homepageSectionId: string, metadata: RequestMetadata): Promise<PagedResults> {
         const shelf = SHELVES.find(s => s.id === homepageSectionId)
-        if (!shelf?.url) return App.createPagedResults({ results: [] })
+        if (!shelf || (!shelf.url && !shelf.pool)) return App.createPagedResults({ results: [] })
 
         const page = metadata?.page ?? 1
         const options = await this.filterOptions()
@@ -545,7 +528,17 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             preferredGroups: await getPreferredGroups(this.stateManager)
         }
 
-        const items = await this.fetchJson<CKSearchItem[]>(shelf.url(page, ctx))
+        if (shelf.pool) {
+            const pool = shelf.pool(await this.scanlatorPool(ctx))
+            const from = (page - 1) * SHELF_PAGE_SIZE
+            const slice = pool.slice(from, from + SHELF_PAGE_SIZE)
+            return App.createPagedResults({
+                results: parseSearchList(slice, { ...options, requireEnglishTitle: false }),
+                metadata: from + SHELF_PAGE_SIZE < pool.length ? { page: page + 1 } : undefined
+            })
+        }
+
+        const items = await this.fetchJson<CKSearchItem[]>(shelf.url!(page, ctx))
         const rows = Array.isArray(items) ? items : []
         const results: PartialSourceManga[] = parseSearchList(rows, options)
 
@@ -569,10 +562,19 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
      * site. Their entries carry no md_titles, so display names are derived
      * from the slug, which encodes the English title.
      */
-    private async scanlatorItems(options: ListFilterOptions, ctx: ShelfContext): Promise<PartialSourceManga[]> {
-        const groups = ctx.preferredGroups.slice(0, 2)
-        if (groups.length === 0) return []
+    /**
+     * The reader's preferred scanlators' catalogues, merged.
+     *
+     * ComicK credits every chapter to a group, so /group/{slug} is Asura's
+     * real library - without touching their Cloudflare-walled site. Fetched
+     * once and reused by every pool shelf, so six shelves cost two requests,
+     * not twelve. Their entries carry no md_titles, so display names come
+     * from the slug, which encodes the English title.
+     */
+    private async scanlatorPool(ctx: ShelfContext): Promise<CKSearchItem[]> {
+        if (this.poolCache) return this.poolCache
 
+        const groups = ctx.preferredGroups.slice(0, 2)
         const merged = new Map<string, CKSearchItem>()
 
         for (const group of groups) {
@@ -589,13 +591,12 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             }
 
             for (const comic of response?.comics ?? []) {
-                if (!comic?.slug) continue
-                if (merged.has(comic.slug)) continue
+                if (!comic?.slug || merged.has(comic.slug)) continue
                 if (ctx.origin !== 'all' && comic.country && comic.country !== ctx.origin) continue
 
                 merged.set(comic.slug, {
-                    // The group endpoint has no hid; the slug resolves the
-                    // series just as well on every downstream call.
+                    // No hid here; the slug resolves the series and is turned
+                    // into a hid before the chapters endpoint sees it.
                     hid: comic.slug,
                     slug: comic.slug,
                     title: titleFromSlug(comic.slug) || comic.title,
@@ -609,15 +610,8 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             }
         }
 
-        // Capped like every other shelf: 300+ entries is 300+ cover requests
-        // the moment Discover opens, which is what throttles the image CDN.
-        const ranked = [...merged.values()]
-            .sort((a, b) => (b.user_follow_count ?? 0) - (a.user_follow_count ?? 0))
-            .slice(0, SHELF_PAGE_SIZE)
-
-        // Titles here come from the slug, so the English-title requirement
-        // would reject all of them - it only applies to md_titles data.
-        return parseSearchList(ranked, { ...options, requireEnglishTitle: false })
+        this.poolCache = [...merged.values()]
+        return this.poolCache
     }
 
     /**

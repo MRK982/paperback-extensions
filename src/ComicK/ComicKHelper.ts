@@ -282,6 +282,8 @@ export function titleForQuery(
     return bestEnglishTitle(fallback, titles)
 }
 
+const CONTRACTIONS = new Set(['s', 't', 'd', 'm', 'll', 're', 've'])
+
 const SMALL_WORDS = new Set(['a', 'an', 'and', 'of', 'the', 'to', 'in', 'is', 'for', 'on', 'at', 'with'])
 
 /**
@@ -303,9 +305,11 @@ export function titleFromSlug(slug: string): string {
     for (const raw of cleaned.split('-')) {
         if (!raw) continue
 
-        // "reader-s-viewpoint" -> "Reader's Viewpoint"
-        if (raw === 's' && words.length > 0) {
-            words[words.length - 1] += "'s"
+        // Slugs strip apostrophes, so contractions arrive as loose tokens:
+        // "reader-s-viewpoint" -> "Reader's Viewpoint",
+        // "couldn-t-protect"   -> "Couldn't Protect".
+        if (CONTRACTIONS.has(raw) && words.length > 0) {
+            words[words.length - 1] += "'" + raw
             continue
         }
 
