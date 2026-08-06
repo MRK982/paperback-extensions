@@ -94,6 +94,14 @@ export async function getMinFollows(stateManager: SourceStateManager): Promise<n
     return isNaN(parsed) || parsed < 0 ? 1000 : Math.floor(parsed)
 }
 
+/**
+ * MangaDex originals run 3-4 MB per image - a 24-image chapter is ~77 MB and
+ * times out on mobile. The compressed variant is ~8 MB for the same chapter.
+ */
+export async function getDataSaver(stateManager: SourceStateManager): Promise<boolean> {
+    return (await stateManager.retrieve('data_saver') as boolean) ?? true
+}
+
 export async function getShowAltTitles(stateManager: SourceStateManager): Promise<boolean> {
     return (await stateManager.retrieve('show_alt_titles') as boolean) ?? true
 }
@@ -428,6 +436,15 @@ export function sourceSettings(stateManager: SourceStateManager) {
                             value: App.createDUIBinding({
                                 get: async () => (await stateManager.retrieve('hidden_genres') as string) ?? 'ecchi',
                                 set: async (newValue) => { await stateManager.store('hidden_genres', newValue) }
+                            })
+                        }),
+
+                        App.createDUISwitch({
+                            id: 'data_saver',
+                            label: 'Compressed images (faster)',
+                            value: App.createDUIBinding({
+                                get: async () => getDataSaver(stateManager),
+                                set: async (newValue) => { await stateManager.store('data_saver', newValue) }
                             })
                         }),
 

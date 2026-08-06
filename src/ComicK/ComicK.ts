@@ -74,6 +74,7 @@ import {
     getBlockedGenres,
     getHiddenGenres,
     getRequireCover,
+    getDataSaver,
     getDefaultSort,
     getLanguage,
     getLockProvider,
@@ -104,7 +105,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '3.1.0',
+    version: '3.3.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -888,7 +889,6 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const ctx = await this.providerContext()
         const params = { mangaId, chap, lang, group }
 
-        const locked = await getLockProvider(this.stateManager)
         const binding = await getBinding(this.stateManager, mangaId)
 
         // A pinned series stays on its provider. Switching mid-read would
@@ -917,9 +917,16 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
                     // fall through to the failover decision below
                 }
 
-                if (locked && !(await getAllowFailover(this.stateManager))) {
-                    throw new Error(`${pinned.name} has no images for chapter ${chap}. This series is pinned to ${pinned.name}; enable "Fall back if locked source fails" in settings, or use "Unpin all series" to re-scan.`)
-                }
+                // Deliberately NOT blocked by the pin here.
+                //
+                // Pinning exists to stop the translator changing mid-read, not
+                // to withhold chapters. Providers hold different ranges of the
+                // same series - the mirror's catalogue for The Extra's Academy
+                // Survival Guide stops at chapter 104 while MangaDex carries
+                // only the newest 13 - so a series pinned from a recent chapter
+                // would refuse every older one. A chapter from the other source
+                // beats no chapter at all, so this falls through to the search
+                // below and only errors if nothing has it.
             }
         }
 
@@ -939,7 +946,11 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
                 const pages = await provider.pages(ctx, { ...params, key })
                 if (pages.length === 0) continue
 
-                await setBinding(this.stateManager, mangaId, { p: provider.id, k: key })
+                // Only claim the series if it had no provider yet. A fallback
+                // covering one missing chapter must not repin the whole series.
+                if (!binding || !(await getLockProvider(this.stateManager))) {
+                    await setBinding(this.stateManager, mangaId, { p: provider.id, k: key })
+                }
                 return App.createChapterDetails({ id: chapterId, mangaId, pages })
             } catch {
                 // try the next provider
@@ -994,6 +1005,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             cheerio: this.cheerio,
             mirror: await getMirror(this.stateManager),
             preferredGroups: await getPreferredGroups(this.stateManager),
+            dataSaver: await getDataSaver(this.stateManager),
             getGroupChoice: async (mangaId: string) => {
                 const stamp = Number(await this.stateManager.retrieve('selection_version') ?? 0)
                 if (stamp !== SELECTION_VERSION) {

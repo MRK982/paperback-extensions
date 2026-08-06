@@ -28,6 +28,8 @@ export interface ProviderContext {
     cheerio: CheerioAPI
     mirror: string
     preferredGroups: string[]
+    /** Use MangaDex's compressed images; originals are ~10x larger. */
+    dataSaver: boolean
     /** Remembers which scanlation group proved most complete for a series. */
     getGroupChoice(mangaId: string): Promise<string | undefined>
     setGroupChoice(mangaId: string, group: string): Promise<void>
@@ -337,11 +339,20 @@ const mangaDex: ImageProvider = {
 
         const base = server?.baseUrl
         const hash = server?.chapter?.hash
-        const files = server?.chapter?.data ?? []
+        const original = server?.chapter?.data ?? []
+        const saver = server?.chapter?.dataSaver ?? []
+
+        // MangaDex serves originals at 3-4 MB per image: a 24-image chapter is
+        // ~77 MB, which times out on a phone and reads as a loading error. The
+        // dataSaver variant is the same pages at ~10% the size (~8 MB total),
+        // which is also lighter than the mirror's 176-image, 11 MB version.
+        const useSaver = ctx.dataSaver && saver.length > 0
+        const files = useSaver ? saver : original
+        const folder = useSaver ? 'data-saver' : 'data'
+
         if (!base || !hash || files.length === 0) return []
 
-        // `data` is original quality; `dataSaver` is the compressed variant.
-        return files.map(file => `${base}/data/${hash}/${file}`)
+        return files.map(file => `${base}/${folder}/${hash}/${file}`)
     }
 }
 
