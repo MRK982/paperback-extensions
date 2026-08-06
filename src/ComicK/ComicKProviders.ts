@@ -74,7 +74,15 @@ const COMPLETENESS_TOLERANCE = 0.9
  * the same chapter at 14 images will not. Past this ratio, reliability wins
  * over group preference.
  */
-const IMAGE_FRAGMENTATION_RATIO = 2.5
+const IMAGE_FRAGMENTATION_RATIO = 1.3
+
+/**
+ * Beyond this many images a chapter is fragile regardless of ratio, so the
+ * leanest available release wins outright. Measured on The Greatest Estate
+ * Developer: recent chapters offer only 93-192 image releases, and the old
+ * 2.5x ratio let a 192-image release beat a 93-image one of the same chapter.
+ */
+const IMAGE_HEAVY = 60
 
 export interface ImageProvider {
     id: string
@@ -177,12 +185,21 @@ const comickMirror: ImageProvider = {
 
         // Once a group has proven itself for this series, reuse it - one fetch
         // per chapter, and the same translator all the way through.
+        //
+        // The exception is a fragmented release. Group consistency is not
+        // worth an unreadable chapter, and a group's split varies chapter to
+        // chapter: on The Greatest Estate Developer, Mangakakalot ships ch.222
+        // as 93 images and ch.223 as 192, where Asura ships 12 and 21 for the
+        // same pixel height. So a heavy settled release falls through to the
+        // full comparison instead of being served blindly.
         const settled = await ctx.getGroupChoice(mangaId)
         if (settled) {
             const match = candidates.find(row => groupsMatch(nameOf(row), settled))
             if (match) {
                 const release = await fetchRelease(match)
-                if (release.urls.length > 0) return release.urls
+                if (release.urls.length > 0 && release.urls.length <= IMAGE_HEAVY) {
+                    return release.urls
+                }
             }
         }
 
@@ -241,6 +258,7 @@ const comickMirror: ImageProvider = {
             // fragmented that it will not load reliably.
             const preferredIsUnusable = !!preferredPick && !!leanest
                 && preferredPick.urls.length > leanest.urls.length * IMAGE_FRAGMENTATION_RATIO
+                && preferredPick.urls.length > IMAGE_HEAVY
 
             const chosen = (preferredPick && !preferredIsUnusable)
                 ? preferredPick

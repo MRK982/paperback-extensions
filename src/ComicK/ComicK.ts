@@ -104,7 +104,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '2.9.0',
+    version: '3.0.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -137,7 +137,7 @@ const MAX_CHAPTER_PAGES = 250
  * keeps its stale choice forever - which is why chapters kept loading as 79
  * separate images long after the fix that prefers 14-image releases.
  */
-const SELECTION_VERSION = 2
+const SELECTION_VERSION = 3
 
 const RATE_LIMIT_RETRIES = 2
 const RATE_LIMIT_BACKOFF_MS = 1500
