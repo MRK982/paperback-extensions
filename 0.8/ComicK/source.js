@@ -1359,6 +1359,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     const value = await stateManager.retrieve("content_ratings");
     return value && value.length > 0 ? value : ["safe", "suggestive"];
   }
+  async function getSearchAllRatings(stateManager) {
+    return await stateManager.retrieve("search_all_ratings") ?? true;
+  }
   async function getDefaultSort(stateManager) {
     return await stateManager.retrieve("default_sort") ?? "user_follow_count";
   }
@@ -1512,9 +1515,19 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
             header: "Content",
             isHidden: false,
             rows: async () => [
+              App.createDUISwitch({
+                id: "search_all_ratings",
+                label: "Search ignores content rating",
+                value: App.createDUIBinding({
+                  get: async () => getSearchAllRatings(stateManager),
+                  set: async (newValue) => {
+                    await stateManager.store("search_all_ratings", newValue);
+                  }
+                })
+              }),
               App.createDUISelect({
                 id: "content_ratings",
-                label: "Content rating",
+                label: "Content rating (Discover)",
                 options: Object.keys(CK_CONTENT_RATINGS),
                 labelResolver: async (option) => CK_CONTENT_RATINGS[option] ?? option,
                 value: App.createDUIBinding({
@@ -2567,7 +2580,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "2.5.0",
+    version: "2.7.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2756,7 +2769,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     async getSearchResults(query, metadata) {
       const page = metadata?.page ?? 1;
       const options = await this.filterOptions();
-      const ratings = await getContentRatings(this.stateManager);
+      const ratings = await getSearchAllRatings(this.stateManager) ? [] : await getContentRatings(this.stateManager);
       let sort = await getDefaultSort(this.stateManager);
       const includedGenres = [];
       const excludedGenres = [];
@@ -2795,8 +2808,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       const url = search().addQuery("q", query.title?.trim()).addQuery("genres", includedGenres).addQuery("excludes", [...excludedGenres, ...await getBlockedGenres(this.stateManager)]).addQuery("country", countries).addQuery("demographic", demographics).addQuery("status", status).addQuery("minimum", minimum > 0 ? minimum : void 0).addQuery("content_rating", ratings).addQuery("sort", sort).addQuery("page", page).build();
       const items = await this.fetchJson(url);
       const rows = Array.isArray(items) ? items : [];
+      const deliberate = !!query.title?.trim() || (query.includedTags ?? []).length > 0;
+      const searchOptions = deliberate ? { ...options, minFollows: 0, requireEnglishTitle: false } : options;
       return App.createPagedResults({
-        results: parseSearchList(rows, options, query.title),
+        results: parseSearchList(rows, searchOptions, query.title),
         metadata: rows.length >= PAGE_SIZE ? { page: page + 1 } : void 0
       });
     }
