@@ -1234,6 +1234,24 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         return void 0;
       }
     },
+    async available(ctx, { key, lang }) {
+      const numbers = /* @__PURE__ */ new Set();
+      let page = 1;
+      while (page <= 12) {
+        const list = await ctx.fetchJson(
+          new CKUrlBuilder(ctx.mirror).addPath("api").addPath("comics").addPath(key).addPath("chapter-list").addQuery("lang", lang).addQuery("page", page).build()
+        );
+        const rows = list?.data ?? [];
+        if (rows.length === 0) break;
+        for (const row of rows) {
+          if (row?.chap) numbers.add(String(Number(row.chap)));
+        }
+        const last = list?.pagination?.last_page ?? 1;
+        if (page >= last) break;
+        page++;
+      }
+      return numbers;
+    },
     async pages(ctx, { mangaId, key, chap, lang, group }) {
       const lookup = await ctx.fetchJson(
         new CKUrlBuilder(ctx.mirror).addPath("api").addPath("comics").addPath(key).addPath("chapter-list").addQuery("lang", lang).addQuery("chap", chap).build()
@@ -1317,6 +1335,17 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         return [...titles, ...alts].some((t) => String(t).toLowerCase().trim() === wanted);
       });
       return (exact ?? rows[0])?.id;
+    },
+    async available(ctx, { key, lang }) {
+      const numbers = /* @__PURE__ */ new Set();
+      const feed = await ctx.fetchJson(
+        new CKUrlBuilder(MD_API).addPath("manga").addPath(key).addPath("feed").addQuery("translatedLanguage[]", lang).addQuery("limit", 500).build()
+      );
+      for (const row of feed?.data ?? []) {
+        const chapter = row.attributes?.chapter;
+        if (chapter && (row.attributes?.pages ?? 0) > 0) numbers.add(String(Number(chapter)));
+      }
+      return numbers;
     },
     async pages(ctx, { key, chap, lang, group }) {
       const list = await ctx.fetchJson(
@@ -2604,7 +2633,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "3.3.0",
+    version: "3.6.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
