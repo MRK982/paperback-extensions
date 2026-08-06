@@ -1193,8 +1193,9 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   }
 
   // src/ComicK/ComicKProviders.ts
-  var COMPLETENESS_SAMPLE = 6;
+  var COMPLETENESS_SAMPLE = 8;
   var COMPLETENESS_TOLERANCE = 0.9;
+  var IMAGE_FRAGMENTATION_RATIO = 2.5;
   var comickMirror = {
     id: "comick-mirror",
     name: "ComicK Mirror",
@@ -1284,7 +1285,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         const complete = sampled.filter((s) => s.height >= tallest * COMPLETENESS_TOLERANCE);
         const fewestImages = (rows) => rows.reduce((a, b) => b.urls.length < a.urls.length ? b : a);
         const preferredComplete = complete.filter((s) => s.preferred);
-        const chosen = preferredComplete.length > 0 ? fewestImages(preferredComplete) : complete.length > 0 ? fewestImages(complete) : sampled.reduce((a, b) => b.height > a.height ? b : a);
+        const leanest = complete.length > 0 ? fewestImages(complete) : void 0;
+        const preferredPick = preferredComplete.length > 0 ? fewestImages(preferredComplete) : void 0;
+        const preferredIsUnusable = !!preferredPick && !!leanest && preferredPick.urls.length > leanest.urls.length * IMAGE_FRAGMENTATION_RATIO;
+        const chosen = preferredPick && !preferredIsUnusable ? preferredPick : leanest ?? sampled.reduce((a, b) => b.height > a.height ? b : a);
         const name = nameOf(chosen.row);
         if (name) await ctx.setGroupChoice(mangaId, name);
         return chosen.urls;
@@ -2580,7 +2584,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "2.8.0",
+    version: "2.9.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2639,6 +2643,41 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       type: import_types.HomeSectionType.singleRowNormal,
       paged: true,
       pool: (items) => items.filter((i) => i.status === 2).sort(byFollows)
+    },
+    {
+      /**
+       * ComicK exposes no trending-by-window metric. `time=N` filters to
+       * series ADDED in the last N days, not viewed - every result comes
+       * back with 7-60 chapters, which is why the old trending rows were
+       * full of unknowns. `sort=follow` is a genuine velocity signal
+       * though, and returns a different order to total follower count.
+       */
+      id: "trending_now",
+      title: "Trending Now",
+      type: import_types.HomeSectionType.singleRowNormal,
+      paged: true,
+      url: (page, ctx) => shelf().addQuery("sort", "follow").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("minimum", ctx.minChapters || void 0).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+    },
+    {
+      id: "new_month",
+      title: "New This Month",
+      type: import_types.HomeSectionType.singleRowNormal,
+      paged: true,
+      url: (page, ctx) => shelf().addQuery("time", 30).addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+    },
+    {
+      id: "new_quarter",
+      title: "New in 3 Months",
+      type: import_types.HomeSectionType.singleRowNormal,
+      paged: true,
+      url: (page, ctx) => shelf().addQuery("time", 90).addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
+    },
+    {
+      id: "new_year",
+      title: "New This Year",
+      type: import_types.HomeSectionType.singleRowNormal,
+      paged: true,
+      url: (page, ctx) => shelf().addQuery("time", 365).addQuery("sort", "view").addQuery("country", ctx.origin === "all" ? void 0 : ctx.origin).addQuery("content_rating", ctx.ratings).addQuery("excludes", ctx.hiddenGenres).addQuery("page", page).build()
     },
     {
       // The only shelf that reaches beyond the reader's scanlators, so the
@@ -2846,9 +2885,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
                   { ...options, requireEnglishTitle: false }
                 );
               } else {
+                const isNew = shelf2.id.startsWith("new_");
                 items = parseSearchList(
                   await this.fetchJson(shelf2.url(1, ctx)) ?? [],
-                  options
+                  isNew ? { ...options, minFollows: 500, minChapters: 0 } : options
                 );
               }
             } catch {
