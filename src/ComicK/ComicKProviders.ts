@@ -1,6 +1,8 @@
 import { CheerioAPI } from 'cheerio'
 
 import {
+    AsuraChapterDetail,
+    AsuraSeriesList,
     MirrorChapter,
     MirrorChapterList,
     MirrorSearchResponse,
@@ -10,6 +12,7 @@ import {
 } from './ComicKInterfaces'
 
 import {
+    ASURA_API,
     CKUrlBuilder,
     MD_API,
     groupsMatch,
@@ -90,10 +93,11 @@ export interface ImageProvider {
     id: string
     name: string
     /**
-     * Chapter numbers this provider can actually serve, or undefined when it
-     * cannot say cheaply. Used to hide chapters no provider holds.
+     * What this provider can serve, when it can be established cheaply.
+     * `newest` is the highest chapter number it carries; `numbers` is an
+     * explicit set where the provider can list it outright.
      */
-    available?(ctx: ProviderContext, params: ResolveParams & { key: string }): Promise<Set<string> | undefined>
+    coverage?(ctx: ProviderContext, params: ResolveParams & { key: string }): Promise<{ newest?: number, numbers?: Set<string> } | undefined>
     /** Locate the series on this provider; returns an opaque key, or undefined. */
     resolve(ctx: ProviderContext, params: ResolveParams): Promise<string | undefined>
     /** Page image URLs for one chapter number. Empty array means "not here". */
@@ -153,29 +157,29 @@ const comickMirror: ImageProvider = {
         }
     },
 
-    async available(ctx, { key, lang }) {
-        const numbers = new Set<string>()
-        let page = 1
+    /**
+     * Only page 1 is read. The listing is newest-first, so its top row is the
+     * provider's high-water mark - which is all that is needed, because the
+     * chapters that fail are the ones ComicK has indexed and the mirror has
+     * not caught up to yet. Enumerating everything would cost ~35 requests
+     * per series, since the mirror does not apply its lang filter server-side.
+     */
+    async coverage(ctx, { key, lang }) {
+        const list = await ctx.fetchJson<MirrorChapterList>(
+            new CKUrlBuilder(ctx.mirror)
+                .addPath('api').addPath('comics').addPath(key).addPath('chapter-list')
+                .addQuery('lang', lang)
+                .build()
+        )
 
-        while (page <= 12) {
-            const list = await ctx.fetchJson<MirrorChapterList>(
-                new CKUrlBuilder(ctx.mirror)
-                    .addPath('api').addPath('comics').addPath(key).addPath('chapter-list')
-                    .addQuery('lang', lang)
-                    .addQuery('page', page)
-                    .build()
-            )
-            const rows = list?.data ?? []
-            if (rows.length === 0) break
-            for (const row of rows) {
-                if (row?.chap) numbers.add(String(Number(row.chap)))
-            }
-            const last = list?.pagination?.last_page ?? 1
-            if (page >= last) break
-            page++
-        }
+        const rows = (list?.data ?? []).filter(r => !r.lang || r.lang === lang)
+        if (rows.length === 0) return undefined
 
-        return numbers
+        const numbers = rows
+            .map(r => Number(r.chap))
+            .filter(n => !isNaN(n))
+
+        return numbers.length > 0 ? { newest: Math.max(...numbers) } : undefined
     },
 
     async pages(ctx, { mangaId, key, chap, lang, group }) {
@@ -270,8 +274,15 @@ const comickMirror: ImageProvider = {
         }
 
         if (sampled.length > 0) {
-            const tallest = Math.max(...sampled.map(s => s.height))
-            const complete = sampled.filter(s => s.height >= tallest * COMPLETENESS_TOLERANCE)
+            // Completeness is judged against the MEDIAN release, not the
+            // tallest. One release padded with credit pages skews the maximum
+            // and disqualifies everything else: on The Novel's Extra ch.114 the
+            // Official release is 231,723px where Flame, Asura and Reaper all
+            // agree at ~198,000px, so measuring against the tallest rejected
+            // all three and served a 128-image release over a 16-image one.
+            const heights = sampled.map(s => s.height).sort((a, b) => a - b)
+            const median = heights[Math.floor(heights.length / 2)] ?? 0
+            const complete = sampled.filter(s => s.height >= median * COMPLETENESS_TOLERANCE)
 
             // Among releases carrying the same content, prefer the one split
             // into FEWER images. Every image is a separate CDN request and the
@@ -308,6 +319,63 @@ const comickMirror: ImageProvider = {
 }
 
 /* ------------------------------------------------------------------ *
+ * Asura Scans - the scanlator itself, not a re-host
+ *
+ * Carries chapters the mirror has not caught up to (The Novel's Extra runs to
+ * 167 here against the mirror's 143), splits them into far fewer images (21
+ * against 128 for a comparable chapter), and serves them from its own CDN,
+ * which does not rate-limit its own readers.
+ * ------------------------------------------------------------------ */
+
+const asuraScans: ImageProvider = {
+    id: 'asura',
+    name: 'Asura Scans',
+
+    async resolve(ctx, { title }) {
+        if (!title) return undefined
+
+        const found = await ctx.fetchJson<AsuraSeriesList>(
+            new CKUrlBuilder(ASURA_API).addPath('api').addPath('series')
+                .addQuery('limit', 10)
+                .addQuery('offset', 0)
+                .addQuery('search', title)
+                .build()
+        )
+
+        const rows = found?.data ?? []
+        if (rows.length === 0) return undefined
+
+        const wanted = title.toLowerCase().trim()
+        const exact = rows.find(row =>
+            row.title?.toLowerCase().trim() === wanted ||
+            (row.alt_titles ?? []).some(t => t?.toLowerCase().trim() === wanted)
+        )
+
+        return (exact ?? rows[0])?.slug
+    },
+
+    async coverage(ctx, { key }) {
+        const list = await ctx.fetchJson<{ data?: { number?: number }[] }>(
+            new CKUrlBuilder(ASURA_API).addPath('api').addPath('series').addPath(key).addPath('chapters').build()
+        )
+        const numbers = (list?.data ?? []).map(c => Number(c.number)).filter(n => !isNaN(n))
+        return numbers.length > 0 ? { newest: Math.max(...numbers) } : undefined
+    },
+
+    async pages(ctx, { key, chap }) {
+        const detail = await ctx.fetchJson<AsuraChapterDetail>(
+            new CKUrlBuilder(ASURA_API)
+                .addPath('api').addPath('series').addPath(key).addPath('chapters').addPath(chap)
+                .build()
+        )
+
+        return (detail?.data?.chapter?.pages ?? [])
+            .map(p => p?.url)
+            .filter((u): u is string => !!u)
+    }
+}
+
+/* ------------------------------------------------------------------ *
  * MangaDex - official, pure JSON, highest image quality.
  * Weaker on licensed manhwa/manhua (those chapters carry pages: 0),
  * which the page count check below filters out automatically.
@@ -340,7 +408,7 @@ const mangaDex: ImageProvider = {
         return (exact ?? rows[0])?.id
     },
 
-    async available(ctx, { key, lang }) {
+    async coverage(ctx, { key, lang }) {
         const numbers = new Set<string>()
 
         const feed = await ctx.fetchJson<MDChapterList>(
@@ -356,7 +424,7 @@ const mangaDex: ImageProvider = {
             if (chapter && (row.attributes?.pages ?? 0) > 0) numbers.add(String(Number(chapter)))
         }
 
-        return numbers
+        return { numbers }
     },
 
     async pages(ctx, { key, chap, lang, group }) {
@@ -405,7 +473,9 @@ const mangaDex: ImageProvider = {
     }
 }
 
-export const PROVIDERS: ImageProvider[] = [comickMirror, mangaDex]
+// Asura first: first-party images, first-party CDN, deepest coverage of
+// the manhwa this source is tuned for.
+export const PROVIDERS: ImageProvider[] = [asuraScans, comickMirror, mangaDex]
 
 export function providerById(id: string): ImageProvider | undefined {
     return PROVIDERS.find(p => p.id === id)

@@ -194,7 +194,7 @@ export async function cacheMirrorSlug(stateManager: SourceStateManager, mangaId:
  * ------------------------------------------------------------------ */
 
 export async function getPreferredProvider(stateManager: SourceStateManager): Promise<string> {
-    return (await stateManager.retrieve('preferred_provider') as string) ?? 'comick-mirror'
+    return (await stateManager.retrieve('preferred_provider') as string) ?? 'asura'
 }
 
 /** When on, a series keeps the provider it first resolved to. Default on. */

@@ -223,6 +223,30 @@ export interface MDAtHome {
     }
 }
 
+/* ------------------------------------------------------------------ *
+ * Asura Scans - first-party API, first-party CDN
+ * ------------------------------------------------------------------ */
+
+export interface AsuraSeriesItem {
+    id: number
+    slug: string
+    title: string
+    alt_titles?: string[]
+}
+
+export interface AsuraSeriesList {
+    data?: AsuraSeriesItem[]
+}
+
+export interface AsuraChapterDetail {
+    data?: {
+        chapter?: {
+            number?: number
+            pages?: { url: string, width?: number, height?: number }[]
+        }
+    }
+}
+
 /** Which provider a series is pinned to, and its key on that provider. */
 export interface ProviderBinding {
     p: string

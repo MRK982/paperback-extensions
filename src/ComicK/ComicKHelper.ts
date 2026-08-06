@@ -17,6 +17,15 @@ export const CK_MIRRORS = [
     'https://comick.art'
 ]
 
+/**
+ * Asura Scans' own API and CDN. First-party, so the images are the ones the
+ * scanlator published and the host has no reason to throttle its own readers:
+ * 21 images fetched 16-at-once all return 200, where the ComicK mirror's CDN
+ * failed 59 of 60 under the same load.
+ */
+export const ASURA_API = 'https://api.asurascans.com'
+export const ASURA_SITE = 'https://asurascans.com'
+
 /** MangaDex: official, documented, pure JSON, no ad layer. */
 export const MD_API = 'https://api.mangadex.org'
 

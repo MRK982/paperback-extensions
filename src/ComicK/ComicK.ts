@@ -34,6 +34,7 @@ import {
 } from './ComicKInterfaces'
 
 import {
+    ASURA_SITE,
     CKUrlBuilder,
     CK_API,
     CK_COUNTRIES,
@@ -105,7 +106,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '3.6.0',
+    version: '4.0.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -138,7 +139,7 @@ const MAX_CHAPTER_PAGES = 250
  * keeps its stale choice forever - which is why chapters kept loading as 79
  * separate images long after the fix that prefers 14-image releases.
  */
-const SELECTION_VERSION = 3
+const SELECTION_VERSION = 4
 
 /** Above this, a chapter is fragmented enough to be worth sourcing elsewhere. */
 const HEAVY_CHAPTER = 60
@@ -338,7 +339,11 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
                 }
 
                 if (!url.includes('mangadex.org')) {
-                    const origin = url.includes('comick.dev') ? CK_SITE : await getMirror(this.stateManager)
+                    const origin = url.includes('asurascans.com')
+                        ? ASURA_SITE
+                        : url.includes('comick.dev')
+                            ? CK_SITE
+                            : await getMirror(this.stateManager)
                     headers['referer'] = `${origin}/`
                 }
 
@@ -870,6 +875,12 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             .slice(0, 6)
         await this.stateManager.store('coverage_' + mangaId, displayed)
 
+        // ComicK indexes chapters ahead of what any provider can serve: The
+        // Novel's Extra is listed to 167 while the mirror stops at 143, and
+        // The Extra's Academy Survival Guide to 118 against the mirror's 104.
+        // Those entries are guaranteed errors, so they are dropped.
+        const unreadable = await this.unreadableAbove(mangaId, language)
+
         const chapters = parseOfficialChapters(
             rows,
             language,
@@ -881,7 +892,13 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             throw new Error(`ComicK lists no ${language} chapters for this series. Try another chapter language in the source settings.`)
         }
 
-        return chapters
+        if (!unreadable) return chapters
+
+        const readable = chapters.filter(c => !unreadable(c.chapNum))
+
+        // Never hide a whole series behind this: if it would remove most of
+        // the list, the coverage data is wrong and everything is shown.
+        return readable.length >= chapters.length * 0.5 ? readable : chapters
     }
 
     async getChapterDetails(mangaId: string, chapterId: string): Promise<ChapterDetails> {
@@ -1029,6 +1046,55 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
      * empty list rather than an error. Entries sourced from /group/{slug}
      * carry slugs, so they are resolved (and cached) before use.
      */
+    /**
+     * Builds a predicate for chapters no provider can serve.
+     *
+     * Deliberately conservative: it only rules out chapters NEWER than the
+     * mirror's newest, which is the failure everyone actually hits when the
+     * mirror lags ComicK's index. Mid-range gaps are left alone rather than
+     * risk hiding chapters that do exist. Any probe failure abandons the whole
+     * idea, because silence is not evidence of absence.
+     */
+    private async unreadableAbove(mangaId: string, language: string): Promise<((chap: number) => boolean) | undefined> {
+        const ctx = await this.providerContext()
+        const identity = await this.identityFor(mangaId)
+
+        let mirrorNewest: number | undefined
+        const explicit = new Set<string>()
+
+        for (const provider of PROVIDERS) {
+            if (!provider.coverage) continue
+            try {
+                const key = await provider.resolve(ctx, {
+                    title: identity.title ?? '',
+                    officialSlug: identity.slug,
+                    lang: language
+                })
+                if (!key) continue
+
+                const cov = await provider.coverage(ctx, {
+                    key,
+                    title: identity.title ?? '',
+                    officialSlug: identity.slug,
+                    lang: language
+                })
+                if (!cov) continue
+
+                if (typeof cov.newest === 'number') {
+                    mirrorNewest = Math.max(mirrorNewest ?? 0, cov.newest)
+                }
+                for (const n of cov.numbers ?? []) explicit.add(n)
+            } catch {
+                return undefined
+            }
+        }
+
+        if (mirrorNewest === undefined) return undefined
+        const ceiling = mirrorNewest
+
+        return (chap: number) => chap > ceiling && !explicit.has(String(chap))
+    }
+
     private async canonicalId(mangaId: string): Promise<string> {
         if (!mangaId.includes('-')) return mangaId
 
