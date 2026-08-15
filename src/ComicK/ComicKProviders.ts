@@ -545,10 +545,18 @@ function madaraImages(ctx: ProviderContext, html: string): string[] {
 
     $('.reading-content img, .read-container img').each((_: number, element: unknown) => {
         const node = $(element)
+        // A page is never a link. Toonily appends its Discord promo as the
+        // final image of every chapter, in the same container with the same
+        // class as real pages, wrapped in <a href="https://discord.gg/...">.
+        if (node.closest('a').length > 0) return
         const src = node.attr('data-src') ?? node.attr('data-lazy-src') ?? node.attr('src') ?? ''
         const trimmed = src.trim()
-        // Theme furniture sits in the same container on some skins.
-        if (trimmed && !/logo|avatar|icon|banner|placeholder/i.test(trimmed)) urls.push(trimmed)
+        // Theme furniture sits in the same container on some skins, and
+        // theme assets never live under wp-content/assets.
+        if (!trimmed) return
+        if (/logo|avatar|icon|banner|placeholder/i.test(trimmed)) return
+        if (/\/wp-content\/assets\//i.test(trimmed)) return
+        urls.push(trimmed)
     })
 
     return urls

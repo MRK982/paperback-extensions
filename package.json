@@ -8,7 +8,9 @@
     "bundle": "npx paperback bundle",
     "serve": "npx paperback serve -p 39217 -w",
     "test": "npx paperback test",
-    "publish-repo": "powershell -ExecutionPolicy Bypass -File ./publish.ps1"
+    "publish-repo": "powershell -ExecutionPolicy Bypass -File ./publish.ps1",
+    "test:bundle": "npx esbuild src/ComicK/ComicKProviders.ts --bundle --platform=node --format=esm --outfile=test/providers.mjs --external:cheerio && npx esbuild src/ComicK/ComicKHelper.ts --bundle --platform=node --format=esm --outfile=test/helper.mjs",
+    "test:live": "npm run test:bundle && node test/providers.live.mjs"
   },
   "author": "Joshua",
   "license": "GPL-3.0-or-later",

@@ -61,6 +61,7 @@ import {
 } from './ComicKParser'
 
 import {
+    ImageProvider,
     PROVIDERS,
     ProviderContext,
     providerById,
@@ -125,7 +126,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '5.0.0',
+    version: '5.1.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -159,6 +160,16 @@ const MAX_CHAPTER_PAGES = 250
  * separate images long after the fix that prefers 14-image releases.
  */
 const SELECTION_VERSION = 5
+
+/** How long "this provider does not carry the series" is trusted. */
+const NEGATIVE_RESOLVE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+interface ResolveMemo {
+    /** Provider key, or undefined when the provider does not carry the series. */
+    k?: string
+    /** When the answer was recorded. */
+    t: number
+}
 
 /** Above this, a chapter is fragmented enough to be worth sourcing elsewhere. */
 const HEAVY_CHAPTER = 60
@@ -965,17 +976,12 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             }
         }
 
-        const identity = await this.identityFor(mangaId)
         const order = providerOrder(await getPreferredProvider(this.stateManager))
             .filter(p => p.id !== binding?.p)
 
         for (const provider of order) {
             try {
-                const key = await provider.resolve(ctx, {
-                    title: identity.title ?? '',
-                    officialSlug: identity.slug,
-                    lang
-                })
+                const key = await this.resolveCached(ctx, provider, mangaId, lang)
                 if (!key) continue
 
                 const pages = await provider.pages(ctx, { ...params, key })
@@ -1011,16 +1017,10 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         currentProviderId: string,
         currentCount: number
     ): Promise<string[] | undefined> {
-        const identity = await this.identityFor(mangaId)
-
         for (const provider of PROVIDERS) {
             if (provider.id === currentProviderId) continue
             try {
-                const key = await provider.resolve(ctx, {
-                    title: identity.title ?? '',
-                    officialSlug: identity.slug,
-                    lang: params.lang
-                })
+                const key = await this.resolveCached(ctx, provider, mangaId, params.lang)
                 if (!key) continue
 
                 const pages = await provider.pages(ctx, { ...params, mangaId, key })
@@ -1046,8 +1046,43 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
 
         await this.stateManager.store('group_choice', {})
         await this.stateManager.store('provider_bindings', {})
+        await this.stateManager.store('resolve_cache', {})
         await this.stateManager.store('selection_version', SELECTION_VERSION)
         return true
+    }
+
+    /**
+     * provider.resolve() with the answer remembered per series. Without this,
+     * every chapter read past the pinned provider's coverage - the exact case
+     * an aggregator exists for - re-runs resolve on every provider before
+     * finding pages: Flame downloads its whole catalogue, each Madara site
+     * runs a search. "Not on this provider" is remembered too, with an
+     * expiry, since a series absent today may be picked up later. A thrown
+     * error is never cached: a rate limit is not the same as "not here".
+     */
+    private async resolveCached(
+        ctx: ProviderContext,
+        provider: ImageProvider,
+        mangaId: string,
+        lang: string
+    ): Promise<string | undefined> {
+        const map = (await this.stateManager.retrieve('resolve_cache') as Record<string, Record<string, ResolveMemo>>) ?? {}
+        const memo = map[mangaId]?.[provider.id]
+        if (memo) {
+            if (memo.k) return memo.k
+            if (Date.now() - memo.t < NEGATIVE_RESOLVE_TTL_MS) return undefined
+        }
+
+        const identity = await this.identityFor(mangaId)
+        const key = await provider.resolve(ctx, {
+            title: identity.title ?? '',
+            officialSlug: identity.slug,
+            lang
+        })
+
+        map[mangaId] = { ...(map[mangaId] ?? {}), [provider.id]: { k: key, t: Date.now() } }
+        await this.stateManager.store('resolve_cache', map)
+        return key
     }
 
     private async providerContext(): Promise<ProviderContext> {
@@ -1095,11 +1130,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         for (const provider of PROVIDERS) {
             if (!provider.coverage) continue
             try {
-                const key = await provider.resolve(ctx, {
-                    title: identity.title ?? '',
-                    officialSlug: identity.slug,
-                    lang: language
-                })
+                const key = await this.resolveCached(ctx, provider, mangaId, language)
                 if (!key) continue
 
                 const cov = await provider.coverage(ctx, {
