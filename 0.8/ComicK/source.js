@@ -1455,9 +1455,13 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     const urls = [];
     $(".reading-content img, .read-container img").each((_, element) => {
       const node = $(element);
+      if (node.closest("a").length > 0) return;
       const src = node.attr("data-src") ?? node.attr("data-lazy-src") ?? node.attr("src") ?? "";
       const trimmed = src.trim();
-      if (trimmed && !/logo|avatar|icon|banner|placeholder/i.test(trimmed)) urls.push(trimmed);
+      if (!trimmed) return;
+      if (/logo|avatar|icon|banner|placeholder/i.test(trimmed)) return;
+      if (/\/wp-content\/assets\//i.test(trimmed)) return;
+      urls.push(trimmed);
     });
     return urls;
   }
@@ -2781,7 +2785,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "5.0.0",
+    version: "5.1.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2793,6 +2797,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var CHAPTER_PAGE_SIZE = 500;
   var MAX_CHAPTER_PAGES = 250;
   var SELECTION_VERSION = 5;
+  var NEGATIVE_RESOLVE_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
   var HEAVY_CHAPTER = 60;
   var RATE_LIMIT_RETRIES = 2;
   var RATE_LIMIT_BACKOFF_MS = 1500;
@@ -3340,15 +3345,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
           }
         }
       }
-      const identity = await this.identityFor(mangaId);
       const order = providerOrder(await getPreferredProvider(this.stateManager)).filter((p) => p.id !== binding?.p);
       for (const provider of order) {
         try {
-          const key = await provider.resolve(ctx, {
-            title: identity.title ?? "",
-            officialSlug: identity.slug,
-            lang
-          });
+          const key = await this.resolveCached(ctx, provider, mangaId, lang);
           if (!key) continue;
           const pages = await provider.pages(ctx, { ...params, key });
           if (pages.length === 0) continue;
@@ -3371,15 +3371,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
      * far leaner - chapter 116 is 86 images on MangaDex.
      */
     async leanerElsewhere(ctx, mangaId, params, currentProviderId, currentCount) {
-      const identity = await this.identityFor(mangaId);
       for (const provider of PROVIDERS) {
         if (provider.id === currentProviderId) continue;
         try {
-          const key = await provider.resolve(ctx, {
-            title: identity.title ?? "",
-            officialSlug: identity.slug,
-            lang: params.lang
-          });
+          const key = await this.resolveCached(ctx, provider, mangaId, params.lang);
           if (!key) continue;
           const pages = await provider.pages(ctx, { ...params, mangaId, key });
           if (pages.length > 0 && pages.length < currentCount) return pages;
@@ -3400,8 +3395,35 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       if (stamp === SELECTION_VERSION) return false;
       await this.stateManager.store("group_choice", {});
       await this.stateManager.store("provider_bindings", {});
+      await this.stateManager.store("resolve_cache", {});
       await this.stateManager.store("selection_version", SELECTION_VERSION);
       return true;
+    }
+    /**
+     * provider.resolve() with the answer remembered per series. Without this,
+     * every chapter read past the pinned provider's coverage - the exact case
+     * an aggregator exists for - re-runs resolve on every provider before
+     * finding pages: Flame downloads its whole catalogue, each Madara site
+     * runs a search. "Not on this provider" is remembered too, with an
+     * expiry, since a series absent today may be picked up later. A thrown
+     * error is never cached: a rate limit is not the same as "not here".
+     */
+    async resolveCached(ctx, provider, mangaId, lang) {
+      const map = await this.stateManager.retrieve("resolve_cache") ?? {};
+      const memo = map[mangaId]?.[provider.id];
+      if (memo) {
+        if (memo.k) return memo.k;
+        if (Date.now() - memo.t < NEGATIVE_RESOLVE_TTL_MS) return void 0;
+      }
+      const identity = await this.identityFor(mangaId);
+      const key = await provider.resolve(ctx, {
+        title: identity.title ?? "",
+        officialSlug: identity.slug,
+        lang
+      });
+      map[mangaId] = { ...map[mangaId] ?? {}, [provider.id]: { k: key, t: Date.now() } };
+      await this.stateManager.store("resolve_cache", map);
+      return key;
     }
     async providerContext() {
       return {
@@ -3445,11 +3467,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       for (const provider of PROVIDERS) {
         if (!provider.coverage) continue;
         try {
-          const key = await provider.resolve(ctx, {
-            title: identity.title ?? "",
-            officialSlug: identity.slug,
-            lang: language
-          });
+          const key = await this.resolveCached(ctx, provider, mangaId, language);
           if (!key) continue;
           const cov = await provider.coverage(ctx, {
             key,
