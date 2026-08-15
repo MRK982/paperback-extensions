@@ -922,7 +922,12 @@ var _Sources = (() => {
     return left.length > 0 && left === foldTitle(b);
   }
   function matchByTitle(rows, wanted, titlesOf) {
-    return rows.find((row) => titlesOf(row).some((candidate) => titlesMatch(candidate, wanted)));
+    const wanteds = Array.isArray(wanted) ? wanted : [wanted];
+    for (const name of wanteds) {
+      const hit = rows.find((row) => titlesOf(row).some((candidate) => titlesMatch(candidate, name)));
+      if (hit) return hit;
+    }
+    return void 0;
   }
 
   // src/ComicK/ComicKParser.ts
@@ -1214,6 +1219,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   }
 
   // src/ComicK/ComicKProviders.ts
+  function namesOf({ title, titles }) {
+    const all = [title, ...titles ?? []].filter((t) => !!t && t.trim().length > 0);
+    return all.filter((t, i) => all.findIndex((o) => o.toLowerCase() === t.toLowerCase()) === i);
+  }
   var COMPLETENESS_SAMPLE = 8;
   var COMPLETENESS_TOLERANCE = 0.9;
   var IMAGE_FRAGMENTATION_RATIO = 1.3;
@@ -1341,14 +1350,19 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var asuraScans = {
     id: "asura",
     name: "Asura Scans",
-    async resolve(ctx, { title }) {
-      if (!title) return void 0;
-      const found = await ctx.fetchJson(
-        new CKUrlBuilder(ASURA_API).addPath("api").addPath("series").addQuery("limit", 10).addQuery("offset", 0).addQuery("search", title).build()
-      );
-      const rows = found?.data ?? [];
-      if (rows.length === 0) return void 0;
-      return matchByTitle(rows, title, (row) => [row.title, ...row.alt_titles ?? []])?.slug;
+    async resolve(ctx, params) {
+      const names = namesOf(params);
+      if (names.length === 0) return void 0;
+      for (const name of names) {
+        const found = await ctx.fetchJson(
+          new CKUrlBuilder(ASURA_API).addPath("api").addPath("series").addQuery("limit", 10).addQuery("offset", 0).addQuery("search", name).build()
+        );
+        const rows = found?.data ?? [];
+        if (rows.length === 0) continue;
+        const hit = matchByTitle(rows, names, (row) => [row.title, ...row.alt_titles ?? []]);
+        if (hit) return hit.slug;
+      }
+      return void 0;
     },
     async coverage(ctx, { key }) {
       const list = await ctx.fetchJson(
@@ -1418,6 +1432,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     }
   };
   function sameChapter(a, b) {
+    if (!a?.trim() || !b?.trim()) return false;
     const left = Number(a);
     const right = Number(b);
     return !isNaN(left) && !isNaN(right) && left === right;
@@ -1429,10 +1444,11 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var flameComics = {
     id: "flame",
     name: "Flame Comics",
-    async resolve(ctx, { title }) {
-      if (!title) return void 0;
+    async resolve(ctx, params) {
+      const names = namesOf(params);
+      if (names.length === 0) return void 0;
       const all = await ctx.fetchJson(`${FLAME_SITE}/api/series`);
-      const hit = matchByTitle(all ?? [], title, (row) => [row.label]);
+      const hit = matchByTitle(all ?? [], names, (row) => [row.label]);
       return hit ? String(hit.id) : void 0;
     },
     async coverage(ctx, { key }) {
@@ -1473,7 +1489,8 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       const href = ($(element).attr("href") ?? "").trim();
       if (!href || seen.has(href)) return;
       seen.add(href);
-      const match = /chapter[-_ ]?(\d+(?:[.-]\d+)?)/i.exec(href);
+      const last = href.replace(/[?#].*$/, "").split("/").filter(Boolean).pop() ?? "";
+      const match = /^chapter[-_ ]?(\d+(?:[.-]\d+)?)/i.exec(last);
       if (match?.[1]) found.push({ url: href, chap: match[1].replace("-", ".") });
     });
     return found;
@@ -1482,19 +1499,25 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     return {
       id: entry.id,
       name: entry.name,
-      async resolve(ctx, { title }) {
-        if (!title) return void 0;
-        const html = await ctx.fetchText(
-          `${entry.site}/?s=${encodeURIComponent(title)}&post_type=wp-manga`
-        );
-        const $ = ctx.cheerio.load(html);
-        let found;
-        $(".post-title h3 a, .post-title h4 a").each((_, element) => {
-          if (found) return;
-          const node = $(element);
-          if (titlesMatch(node.text(), title)) found = (node.attr("href") ?? "").trim() || void 0;
-        });
-        return found;
+      async resolve(ctx, params) {
+        const names = namesOf(params);
+        if (names.length === 0) return void 0;
+        for (const name of names) {
+          const html = await ctx.fetchText(
+            `${entry.site}/?s=${encodeURIComponent(name)}&post_type=wp-manga`
+          );
+          const $ = ctx.cheerio.load(html);
+          let found;
+          $(".post-title h3 a, .post-title h4 a").each((_, element) => {
+            if (found) return;
+            const node = $(element);
+            if (names.some((n) => titlesMatch(node.text(), n))) {
+              found = (node.attr("href") ?? "").trim() || void 0;
+            }
+          });
+          if (found) return found;
+        }
+        return void 0;
       },
       async coverage(ctx, { key }) {
         const chapters = madaraChapters(ctx, await ctx.fetchText(key));
@@ -1622,11 +1645,35 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     const map = await stateManager.retrieve("identity_map") ?? {};
     return map[mangaId];
   }
-  async function cacheIdentity(stateManager, mangaId, slug, title, hid) {
+  async function cacheIdentity(stateManager, mangaId, slug, title, hid, aliases) {
     if (!slug && !title && !hid) return;
     const map = await stateManager.retrieve("identity_map") ?? {};
-    map[mangaId] = { ...map[mangaId] ?? {}, slug, title, hid };
+    const previous = map[mangaId] ?? {};
+    map[mangaId] = {
+      ...previous,
+      slug,
+      title,
+      hid,
+      // Never replace a known alias list with nothing: some call sites
+      // only have the slug and title to hand.
+      aliases: aliases && aliases.length > 0 ? aliases : previous.aliases
+    };
     await stateManager.store("identity_map", map);
+  }
+  function englishNames(comic) {
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    const push = (t) => {
+      const clean = (t ?? "").trim();
+      if (!clean || seen.has(clean.toLowerCase())) return;
+      seen.add(clean.toLowerCase());
+      out.push(clean);
+    };
+    push(comic?.title);
+    for (const t of comic?.md_titles ?? []) {
+      if (t?.lang === "en" || t?.lang === "en-us") push(t.title);
+    }
+    return out;
   }
   var LANGUAGES = {
     en: "English",
@@ -2785,7 +2832,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "5.1.0",
+    version: "5.2.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -2922,7 +2969,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
             if (response.status === 403 || response.status === 503) {
               const body = typeof response.data === "string" ? response.data : "";
               if (body.includes("Just a moment") || body.includes("cf-browser-verification") || body.includes("challenge-platform")) {
-                const origin = response.request?.url?.includes("comick.dev") ? CK_SITE : await getMirror(this.stateManager);
+                const origin = await refererFor(response.request?.url ?? "", this.stateManager);
                 await this.stateManager.store("cf_blocked_origin", origin);
               }
             }
@@ -3271,7 +3318,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         new CKUrlBuilder(CK_API).addPath("comic").addPath(mangaId).build()
       );
       if (!response?.comic) throw new Error(`Could not load series "${mangaId}" from ComicK.`);
-      await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title, response.comic.hid);
+      await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title, response.comic.hid, englishNames(response.comic));
       return parseComicDetails(
         response,
         await getShowAltTitles(this.stateManager),
@@ -3418,6 +3465,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       const identity = await this.identityFor(mangaId);
       const key = await provider.resolve(ctx, {
         title: identity.title ?? "",
+        titles: identity.aliases,
         officialSlug: identity.slug,
         lang
       });
@@ -3497,18 +3545,23 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       );
       const hid = details?.comic?.hid;
       if (!hid) throw new Error(`Could not resolve series "${mangaId}".`);
-      await cacheIdentity(this.stateManager, mangaId, details.comic.slug, details.comic.title, hid);
+      await cacheIdentity(this.stateManager, mangaId, details.comic.slug, details.comic.title, hid, englishNames(details.comic));
       return hid;
     }
     /** Official slug + title, from cache when the series page loaded it. */
     async identityFor(mangaId) {
       const cached = await getCachedIdentity(this.stateManager, mangaId);
-      if (cached?.slug || cached?.title) return cached;
+      if ((cached?.slug || cached?.title) && cached.aliases) return cached;
       const details = await this.fetchJson(
         new CKUrlBuilder(CK_API).addPath("comic").addPath(mangaId).build()
       );
-      const identity = { slug: details?.comic?.slug, title: details?.comic?.title };
-      await cacheIdentity(this.stateManager, mangaId, identity.slug, identity.title);
+      const identity = {
+        slug: details?.comic?.slug,
+        title: details?.comic?.title,
+        hid: details?.comic?.hid,
+        aliases: englishNames(details?.comic)
+      };
+      await cacheIdentity(this.stateManager, mangaId, identity.slug, identity.title, identity.hid, identity.aliases);
       return identity;
     }
     /**
