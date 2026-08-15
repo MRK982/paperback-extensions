@@ -47,8 +47,20 @@ export interface ProviderContext {
 
 export interface ResolveParams {
     title: string
+    /**
+     * Every English name ComicK knows the series by, primary title first.
+     * Providers that match strictly should accept any of them; scanlators
+     * label a series by whichever variant they publish under.
+     */
+    titles?: string[]
     officialSlug?: string
     lang: string
+}
+
+/** The names a strict resolver should accept, never empty when title is set. */
+function namesOf({ title, titles }: ResolveParams): string[] {
+    const all = [title, ...(titles ?? [])].filter((t): t is string => !!t && t.trim().length > 0)
+    return all.filter((t, i) => all.findIndex(o => o.toLowerCase() === t.toLowerCase()) === i)
 }
 
 export interface PageParams {
@@ -338,24 +350,31 @@ const asuraScans: ImageProvider = {
     id: 'asura',
     name: 'Asura Scans',
 
-    async resolve(ctx, { title }) {
-        if (!title) return undefined
+    async resolve(ctx, params) {
+        const names = namesOf(params)
+        if (names.length === 0) return undefined
 
-        const found = await ctx.fetchJson<AsuraSeriesList>(
-            new CKUrlBuilder(ASURA_API).addPath('api').addPath('series')
-                .addQuery('limit', 10)
-                .addQuery('offset', 0)
-                .addQuery('search', title)
-                .build()
-        )
+        // One search per known name, stopping at the first strict hit. Asura
+        // lists most aliases itself, so the primary title usually suffices
+        // and later names only run when it does not.
+        for (const name of names) {
+            const found = await ctx.fetchJson<AsuraSeriesList>(
+                new CKUrlBuilder(ASURA_API).addPath('api').addPath('series')
+                    .addQuery('limit', 10)
+                    .addQuery('offset', 0)
+                    .addQuery('search', name)
+                    .build()
+            )
+            const rows = found?.data ?? []
+            if (rows.length === 0) continue
 
-        const rows = found?.data ?? []
-        if (rows.length === 0) return undefined
-
-        // Match on the folded title only. Falling back to the first result
-        // is how a search for "Solo Leveling" ends up serving "Solo
-        // Leveling: Ragnarok" - wrong story, right-looking chapter numbers.
-        return matchByTitle(rows, title, row => [row.title, ...(row.alt_titles ?? [])])?.slug
+            // Match on the folded title only. Falling back to the first result
+            // is how a search for "Solo Leveling" ends up serving "Solo
+            // Leveling: Ragnarok" - wrong story, right-looking chapter numbers.
+            const hit = matchByTitle(rows, names, row => [row.title, ...(row.alt_titles ?? [])])
+            if (hit) return hit.slug
+        }
+        return undefined
     },
 
     async coverage(ctx, { key }) {
@@ -483,6 +502,9 @@ const mangaDex: ImageProvider = {
 
 /** ComicK numbers chapters "497"; Flame stores "497.00". Compare as numbers. */
 function sameChapter(a: string | undefined | null, b: string | undefined | null): boolean {
+    // Number('') is 0, which would hand the prologue's pages to any chapter
+    // whose number is missing. Blank never matches anything.
+    if (!a?.trim() || !b?.trim()) return false
     const left = Number(a)
     const right = Number(b)
     return !isNaN(left) && !isNaN(right) && left === right
@@ -498,13 +520,14 @@ const flameComics: ImageProvider = {
     id: 'flame',
     name: 'Flame Comics',
 
-    async resolve(ctx, { title }) {
-        if (!title) return undefined
+    async resolve(ctx, params) {
+        const names = namesOf(params)
+        if (names.length === 0) return undefined
 
         // The whole catalogue arrives in one response, so this is a local
         // match rather than a search - no fuzzy ranking to guard against.
         const all = await ctx.fetchJson<FlameSeriesItem[]>(`${FLAME_SITE}/api/series`)
-        const hit = matchByTitle(all ?? [], title, row => [row.label])
+        const hit = matchByTitle(all ?? [], names, row => [row.label])
         return hit ? String(hit.id) : undefined
     },
 
@@ -572,7 +595,11 @@ function madaraChapters(ctx: ProviderContext, html: string): { url: string, chap
         const href = ($(element).attr('href') ?? '').trim()
         if (!href || seen.has(href)) return
         seen.add(href)
-        const match = /chapter[-_ ]?(\d+(?:[.-]\d+)?)/i.exec(href)
+        // Read the number from the last path segment only. Scanning the
+        // whole URL would take a series slug like "the-last-chapter-9f3a"
+        // and report chapter 9 for every chapter of that series.
+        const last = href.replace(/[?#].*$/, '').split('/').filter(Boolean).pop() ?? ''
+        const match = /^chapter[-_ ]?(\d+(?:[.-]\d+)?)/i.exec(last)
         if (match?.[1]) found.push({ url: href, chap: match[1].replace('-', '.') })
     })
 
@@ -584,24 +611,32 @@ function madaraProvider(entry: typeof MADARA_SITES[number]): ImageProvider {
         id: entry.id,
         name: entry.name,
 
-        async resolve(ctx, { title }) {
-            if (!title) return undefined
+        async resolve(ctx, params) {
+            const names = namesOf(params)
+            if (names.length === 0) return undefined
 
-            const html = await ctx.fetchText(
-                `${entry.site}/?s=${encodeURIComponent(title)}&post_type=wp-manga`
-            )
-            const $ = ctx.cheerio.load(html)
+            // One search per known name, first strict hit wins. Madara search
+            // is loose enough that a single query usually surfaces the series
+            // under any of its names, so later names rarely have to run.
+            for (const name of names) {
+                const html = await ctx.fetchText(
+                    `${entry.site}/?s=${encodeURIComponent(name)}&post_type=wp-manga`
+                )
+                const $ = ctx.cheerio.load(html)
 
-            let found: string | undefined
-            $('.post-title h3 a, .post-title h4 a').each((_: number, element: unknown) => {
-                if (found) return
-                const node = $(element)
-                // Equality only - these searches rank sequels and spin-offs
-                // above the series itself often enough to matter.
-                if (titlesMatch(node.text(), title)) found = (node.attr('href') ?? '').trim() || undefined
-            })
-
-            return found
+                let found: string | undefined
+                $('.post-title h3 a, .post-title h4 a').each((_: number, element: unknown) => {
+                    if (found) return
+                    const node = $(element)
+                    // Equality only - these searches rank sequels and spin-offs
+                    // above the series itself often enough to matter.
+                    if (names.some(n => titlesMatch(node.text(), n))) {
+                        found = (node.attr('href') ?? '').trim() || undefined
+                    }
+                })
+                if (found) return found
+            }
+            return undefined
         },
 
         async coverage(ctx, { key }) {

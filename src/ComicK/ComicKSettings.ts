@@ -222,16 +222,64 @@ export async function setBinding(stateManager: SourceStateManager, mangaId: stri
  * Official slug + title, remembered when details are loaded so that the
  * first chapter read does not have to re-fetch the same series document.
  */
-export async function getCachedIdentity(stateManager: SourceStateManager, mangaId: string): Promise<{ slug?: string, title?: string, hid?: string } | undefined> {
-    const map = (await stateManager.retrieve('identity_map') as Record<string, { slug?: string, title?: string, hid?: string }>) ?? {}
+export interface SeriesIdentity {
+    slug?: string
+    title?: string
+    hid?: string
+    /**
+     * ComicK's English aliases. Scanlators label a series by whichever
+     * variant they publish under - "The Novel's Extra (Remake)" on Flame
+     * where ComicK's primary title is "The Novel's Extra" - and ComicK's own
+     * alias list usually contains that exact string. Matching against every
+     * English name a series is known by is what makes strict comparison
+     * safe to keep strict.
+     */
+    aliases?: string[]
+}
+
+export async function getCachedIdentity(stateManager: SourceStateManager, mangaId: string): Promise<SeriesIdentity | undefined> {
+    const map = (await stateManager.retrieve('identity_map') as Record<string, SeriesIdentity>) ?? {}
     return map[mangaId]
 }
 
-export async function cacheIdentity(stateManager: SourceStateManager, mangaId: string, slug?: string, title?: string, hid?: string): Promise<void> {
+export async function cacheIdentity(
+    stateManager: SourceStateManager,
+    mangaId: string,
+    slug?: string,
+    title?: string,
+    hid?: string,
+    aliases?: string[]
+): Promise<void> {
     if (!slug && !title && !hid) return
-    const map = (await stateManager.retrieve('identity_map') as Record<string, { slug?: string, title?: string, hid?: string }>) ?? {}
-    map[mangaId] = { ...(map[mangaId] ?? {}), slug, title, hid }
+    const map = (await stateManager.retrieve('identity_map') as Record<string, SeriesIdentity>) ?? {}
+    const previous = map[mangaId] ?? {}
+    map[mangaId] = {
+        ...previous,
+        slug,
+        title,
+        hid,
+        // Never replace a known alias list with nothing: some call sites
+        // only have the slug and title to hand.
+        aliases: aliases && aliases.length > 0 ? aliases : previous.aliases
+    }
     await stateManager.store('identity_map', map)
+}
+
+/** English names ComicK knows a series by, primary title first, deduplicated. */
+export function englishNames(comic: { title?: string, md_titles?: { title: string, lang?: string }[] } | undefined): string[] {
+    const seen = new Set<string>()
+    const out: string[] = []
+    const push = (t: string | undefined | null): void => {
+        const clean = (t ?? '').trim()
+        if (!clean || seen.has(clean.toLowerCase())) return
+        seen.add(clean.toLowerCase())
+        out.push(clean)
+    }
+    push(comic?.title)
+    for (const t of comic?.md_titles ?? []) {
+        if (t?.lang === 'en' || t?.lang === 'en-us') push(t.title)
+    }
+    return out
 }
 
 /* ------------------------------------------------------------------ *

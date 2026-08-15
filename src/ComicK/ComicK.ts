@@ -69,7 +69,9 @@ import {
 } from './ComicKProviders'
 
 import {
+    SeriesIdentity,
     cacheIdentity,
+    englishNames,
     getAllowFailover,
     getBinding,
     getCachedIdentity,
@@ -126,7 +128,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '5.1.0',
+    version: '5.2.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -383,9 +385,10 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
                 if (response.status === 403 || response.status === 503) {
                     const body = typeof response.data === 'string' ? response.data : ''
                     if (body.includes('Just a moment') || body.includes('cf-browser-verification') || body.includes('challenge-platform')) {
-                        const origin = response.request?.url?.includes('comick.dev')
-                            ? CK_SITE
-                            : await getMirror(this.stateManager)
+                        // Point the bypass at whichever host actually challenged,
+                        // not at the mirror by default - a Toonily challenge can
+                        // never be cleared by solving one on comick.live.
+                        const origin = await refererFor(response.request?.url ?? '', this.stateManager)
                         await this.stateManager.store('cf_blocked_origin', origin)
                     }
                 }
@@ -838,7 +841,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
 
         // Remember slug/title so the first chapter read can resolve the mirror
         // without re-fetching this same document.
-        await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title, response.comic.hid)
+        await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title, response.comic.hid, englishNames(response.comic))
 
         return parseComicDetails(
             response,
@@ -1076,6 +1079,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const identity = await this.identityFor(mangaId)
         const key = await provider.resolve(ctx, {
             title: identity.title ?? '',
+            titles: identity.aliases,
             officialSlug: identity.slug,
             lang
         })
@@ -1168,20 +1172,28 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
         const hid = details?.comic?.hid
         if (!hid) throw new Error(`Could not resolve series "${mangaId}".`)
 
-        await cacheIdentity(this.stateManager, mangaId, details.comic.slug, details.comic.title, hid)
+        await cacheIdentity(this.stateManager, mangaId, details.comic.slug, details.comic.title, hid, englishNames(details.comic))
         return hid
     }
 
     /** Official slug + title, from cache when the series page loaded it. */
-    private async identityFor(mangaId: string): Promise<{ slug?: string, title?: string }> {
+    private async identityFor(mangaId: string): Promise<SeriesIdentity> {
         const cached = await getCachedIdentity(this.stateManager, mangaId)
-        if (cached?.slug || cached?.title) return cached
+        // An identity cached before aliases existed is refreshed once, so
+        // strict resolvers get the full name list rather than the primary
+        // title alone.
+        if ((cached?.slug || cached?.title) && cached.aliases) return cached
 
         const details = await this.fetchJson<CKComicResponse>(
             new CKUrlBuilder(CK_API).addPath('comic').addPath(mangaId).build()
         )
-        const identity = { slug: details?.comic?.slug, title: details?.comic?.title }
-        await cacheIdentity(this.stateManager, mangaId, identity.slug, identity.title)
+        const identity: SeriesIdentity = {
+            slug: details?.comic?.slug,
+            title: details?.comic?.title,
+            hid: details?.comic?.hid,
+            aliases: englishNames(details?.comic)
+        }
+        await cacheIdentity(this.stateManager, mangaId, identity.slug, identity.title, identity.hid, identity.aliases)
         return identity
     }
 

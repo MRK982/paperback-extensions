@@ -406,8 +406,15 @@ export function titlesMatch(a: string | undefined | null, b: string | undefined 
  */
 export function matchByTitle<T>(
     rows: T[],
-    wanted: string,
+    wanted: string | string[],
     titlesOf: (row: T) => (string | undefined | null)[]
 ): T | undefined {
-    return rows.find(row => titlesOf(row).some(candidate => titlesMatch(candidate, wanted)))
+    const wanteds = Array.isArray(wanted) ? wanted : [wanted]
+    // Earlier names win: the primary title is tried against every row
+    // before any alias is, so an alias can never outrank an exact hit.
+    for (const name of wanteds) {
+        const hit = rows.find(row => titlesOf(row).some(candidate => titlesMatch(candidate, name)))
+        if (hit) return hit
+    }
+    return undefined
 }
