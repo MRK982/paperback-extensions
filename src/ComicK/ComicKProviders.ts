@@ -16,6 +16,7 @@ import {
 import {
     ASURA_API,
     CKUrlBuilder,
+    CK_MIRRORS,
     FLAME_CDN,
     FLAME_SITE,
     MADARA_SITES,
@@ -131,7 +132,10 @@ const comickMirror: ImageProvider = {
     id: 'comick-mirror',
     name: 'ComicK Mirror',
 
-    async resolve(ctx, { title, officialSlug, lang }) {
+    async resolve(ctx, params) {
+        const { officialSlug, lang } = params
+        const names = namesOf(params)
+        const title = names[0] ?? ''
         const candidates: string[] = []
 
         if (officialSlug) {
@@ -167,10 +171,10 @@ const comickMirror: ImageProvider = {
             const found = await ctx.fetchJson<MirrorSearchResponse>(
                 new CKUrlBuilder(ctx.mirror).addPath('api').addPath('search').addQuery('q', title).build()
             )
-            const match = (found?.data ?? []).find(row =>
-                row?.title?.toLowerCase() === title.toLowerCase()
-            ) ?? found?.data?.[0]
-            return match?.slug
+            // Strict, with no first-result fallback: the slug probes above
+            // already cover the normal case, so anything reaching here is a
+            // guess - and a guess returns another series' chapters.
+            return matchByTitle(found?.data ?? [], names, row => [row?.title])?.slug
         } catch {
             return undefined
         }
@@ -408,27 +412,31 @@ const mangaDex: ImageProvider = {
     id: 'mangadex',
     name: 'MangaDex',
 
-    async resolve(ctx, { title }) {
-        if (!title) return undefined
+    async resolve(ctx, params) {
+        const names = namesOf(params)
+        if (names.length === 0) return undefined
 
-        const found = await ctx.fetchJson<MDMangaList>(
-            new CKUrlBuilder(MD_API).addPath('manga')
-                .addQuery('title', title)
-                .addQuery('limit', 5)
-                .build()
-        )
+        // One search per known name, first strict hit wins. This used to fall
+        // back to the first search result, which is why MangaDex so often
+        // resolved to a lookalike and then reported every chapter missing:
+        // the key was real, it just belonged to a different series.
+        for (const name of names) {
+            const found = await ctx.fetchJson<MDMangaList>(
+                new CKUrlBuilder(MD_API).addPath('manga')
+                    .addQuery('title', name)
+                    .addQuery('limit', 10)
+                    .build()
+            )
+            const rows = found?.data ?? []
+            if (rows.length === 0) continue
 
-        const rows = found?.data ?? []
-        if (rows.length === 0) return undefined
-
-        const wanted = title.toLowerCase().trim()
-        const exact = rows.find(row => {
-            const titles = Object.values(row.attributes?.title ?? {})
-            const alts = (row.attributes?.altTitles ?? []).flatMap(a => Object.values(a))
-            return [...titles, ...alts].some(t => String(t).toLowerCase().trim() === wanted)
-        })
-
-        return (exact ?? rows[0])?.id
+            const hit = matchByTitle(rows, names, row => [
+                ...Object.values(row.attributes?.title ?? {}),
+                ...(row.attributes?.altTitles ?? []).flatMap(a => Object.values(a))
+            ].map(t => String(t)))
+            if (hit) return hit.id
+        }
+        return undefined
     },
 
     async coverage(ctx, { key, lang }) {
@@ -494,6 +502,30 @@ const mangaDex: ImageProvider = {
 
         return files.map(file => `${base}/${folder}/${hash}/${file}`)
     }
+}
+
+/**
+ * The same mirror code pointed at the other host. The mirror carries by far
+ * the broadest catalogue, so it is the provider most chapters actually come
+ * from - which makes it the worst single point of failure. When one host is
+ * rate-limiting or down, "no source has this chapter" is usually a lie, and
+ * the other host answers immediately.
+ */
+function otherMirror(current: string): string {
+    return CK_MIRRORS.find(m => m !== current) ?? CK_MIRRORS[0] ?? current
+}
+
+const comickMirrorBackup: ImageProvider = {
+    id: 'comick-mirror-alt',
+    name: 'ComicK Mirror (backup host)',
+
+    resolve: (ctx, params) => comickMirror.resolve({ ...ctx, mirror: otherMirror(ctx.mirror) }, params),
+
+    coverage: (ctx, params) => comickMirror.coverage
+        ? comickMirror.coverage({ ...ctx, mirror: otherMirror(ctx.mirror) }, params)
+        : Promise.resolve(undefined),
+
+    pages: (ctx, params) => comickMirror.pages({ ...ctx, mirror: otherMirror(ctx.mirror) }, params)
 }
 
 /* ------------------------------------------------------------------ *
@@ -667,6 +699,7 @@ export const PROVIDERS: ImageProvider[] = [
     flameComics,
     ...MADARA_SITES.map(madaraProvider),
     comickMirror,
+    comickMirrorBackup,
     mangaDex
 ]
 

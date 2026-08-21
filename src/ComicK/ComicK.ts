@@ -40,6 +40,7 @@ import {
     CK_COUNTRIES,
     CK_DEMOGRAPHICS,
     CK_SITE,
+    CK_MIRRORS,
     CK_SORTS,
     CK_STATUS,
     FLAME_SITE,
@@ -120,6 +121,12 @@ async function refererFor(url: string, stateManager: SourceStateManager): Promis
     const madara = MADARA_SITES.find(entry => entry.hosts.some(host => url.includes(host)))
     if (madara) return madara.site
 
+    // Name the mirror the request is actually going to. The backup provider
+    // talks to the host the reader did not choose, and sending the other
+    // mirror's referer to it gets a 403.
+    const mirror = CK_MIRRORS.find(m => url.includes(new URL(m).hostname))
+    if (mirror) return mirror
+
     return await getMirror(stateManager)
 }
 
@@ -128,7 +135,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '5.2.0',
+    version: '5.3.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
