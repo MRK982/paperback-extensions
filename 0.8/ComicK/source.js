@@ -1230,7 +1230,10 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var comickMirror = {
     id: "comick-mirror",
     name: "ComicK Mirror",
-    async resolve(ctx, { title, officialSlug, lang }) {
+    async resolve(ctx, params) {
+      const { officialSlug, lang } = params;
+      const names = namesOf(params);
+      const title = names[0] ?? "";
       const candidates = [];
       if (officialSlug) {
         candidates.push(officialSlug);
@@ -1256,10 +1259,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         const found = await ctx.fetchJson(
           new CKUrlBuilder(ctx.mirror).addPath("api").addPath("search").addQuery("q", title).build()
         );
-        const match = (found?.data ?? []).find(
-          (row) => row?.title?.toLowerCase() === title.toLowerCase()
-        ) ?? found?.data?.[0];
-        return match?.slug;
+        return matchByTitle(found?.data ?? [], names, (row) => [row?.title])?.slug;
       } catch {
         return void 0;
       }
@@ -1381,20 +1381,22 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
   var mangaDex = {
     id: "mangadex",
     name: "MangaDex",
-    async resolve(ctx, { title }) {
-      if (!title) return void 0;
-      const found = await ctx.fetchJson(
-        new CKUrlBuilder(MD_API).addPath("manga").addQuery("title", title).addQuery("limit", 5).build()
-      );
-      const rows = found?.data ?? [];
-      if (rows.length === 0) return void 0;
-      const wanted = title.toLowerCase().trim();
-      const exact = rows.find((row) => {
-        const titles = Object.values(row.attributes?.title ?? {});
-        const alts = (row.attributes?.altTitles ?? []).flatMap((a) => Object.values(a));
-        return [...titles, ...alts].some((t) => String(t).toLowerCase().trim() === wanted);
-      });
-      return (exact ?? rows[0])?.id;
+    async resolve(ctx, params) {
+      const names = namesOf(params);
+      if (names.length === 0) return void 0;
+      for (const name of names) {
+        const found = await ctx.fetchJson(
+          new CKUrlBuilder(MD_API).addPath("manga").addQuery("title", name).addQuery("limit", 10).build()
+        );
+        const rows = found?.data ?? [];
+        if (rows.length === 0) continue;
+        const hit = matchByTitle(rows, names, (row) => [
+          ...Object.values(row.attributes?.title ?? {}),
+          ...(row.attributes?.altTitles ?? []).flatMap((a) => Object.values(a))
+        ].map((t) => String(t)));
+        if (hit) return hit.id;
+      }
+      return void 0;
     },
     async coverage(ctx, { key, lang }) {
       const numbers = /* @__PURE__ */ new Set();
@@ -1430,6 +1432,16 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       if (!base || !hash || files.length === 0) return [];
       return files.map((file) => `${base}/${folder}/${hash}/${file}`);
     }
+  };
+  function otherMirror(current) {
+    return CK_MIRRORS.find((m) => m !== current) ?? CK_MIRRORS[0] ?? current;
+  }
+  var comickMirrorBackup = {
+    id: "comick-mirror-alt",
+    name: "ComicK Mirror (backup host)",
+    resolve: (ctx, params) => comickMirror.resolve({ ...ctx, mirror: otherMirror(ctx.mirror) }, params),
+    coverage: (ctx, params) => comickMirror.coverage ? comickMirror.coverage({ ...ctx, mirror: otherMirror(ctx.mirror) }, params) : Promise.resolve(void 0),
+    pages: (ctx, params) => comickMirror.pages({ ...ctx, mirror: otherMirror(ctx.mirror) }, params)
   };
   function sameChapter(a, b) {
     if (!a?.trim() || !b?.trim()) return false;
@@ -1537,6 +1549,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     flameComics,
     ...MADARA_SITES.map(madaraProvider),
     comickMirror,
+    comickMirrorBackup,
     mangaDex
   ];
   function providerById(id) {
@@ -2825,6 +2838,8 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     if (url.includes("comick.dev")) return CK_SITE;
     const madara = MADARA_SITES.find((entry) => entry.hosts.some((host) => url.includes(host)));
     if (madara) return madara.site;
+    const mirror = CK_MIRRORS.find((m) => url.includes(new URL(m).hostname));
+    if (mirror) return mirror;
     return await getMirror(stateManager);
   }
   var ComicKInfo = {
@@ -2832,7 +2847,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "5.2.0",
+    version: "5.3.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
