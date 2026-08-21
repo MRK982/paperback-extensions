@@ -43,6 +43,7 @@ import {
     CK_MIRRORS,
     CK_SORTS,
     CK_STATUS,
+    coverUrl,
     FLAME_SITE,
     MADARA_SITES,
     MD_API,
@@ -72,6 +73,7 @@ import {
 import {
     SeriesIdentity,
     cacheIdentity,
+    cacheListingIdentities,
     englishNames,
     getAllowFailover,
     getBinding,
@@ -135,7 +137,7 @@ export const ComicKInfo: SourceInfo = {
     description: 'Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.',
     icon: 'icon.png',
     name: 'ComicK',
-    version: '5.3.0',
+    version: '5.4.0',
     authorWebsite: 'https://comick.dev',
     websiteBaseURL: CK_SITE,
     contentRating: ContentRating.MATURE,
@@ -565,7 +567,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             : options
 
         return App.createPagedResults({
-            results: parseSearchList(rows, searchOptions, query.title),
+            results: (await this.rememberListing(rows), parseSearchList(rows, searchOptions, query.title)),
             metadata: rows.length >= PAGE_SIZE ? { page: page + 1 } : undefined
         })
     }
@@ -670,6 +672,7 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
 
         const items = await this.fetchJson<CKSearchItem[]>(shelf.url!(page, ctx))
         const rows = Array.isArray(items) ? items : []
+        await this.rememberListing(rows)
         const results: PartialSourceManga[] = parseSearchList(rows, options)
 
         // Shelves request SHELF_PAGE_SIZE, not PAGE_SIZE - comparing against
@@ -840,14 +843,23 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
      * -------------------------------------------------------------- */
 
     async getMangaDetails(mangaId: string): Promise<SourceManga> {
-        const response = await this.fetchJson<CKComicResponse>(
-            new CKUrlBuilder(CK_API).addPath('comic').addPath(mangaId).build()
-        )
+        let response: CKComicResponse | undefined
+        try {
+            response = await this.fetchJson<CKComicResponse>(
+                new CKUrlBuilder(CK_API).addPath('comic').addPath(mangaId).build()
+            )
+        } catch (error) {
+            if ((error as Error)?.name === 'RateLimitedError') throw error
+        }
 
-        if (!response?.comic) throw new Error(`Could not load series "${mangaId}" from ComicK.`)
+        // ComicK answers "Not Found" on this endpoint for part of its own
+        // catalogue - adult series in particular - while still listing those
+        // titles in search and still serving their chapters. Stepmother's
+        // Friends returns 525 chapters and no series document. Treating that
+        // as fatal is what made a listed title error the moment it was
+        // opened, so the page is rebuilt from what does answer instead.
+        if (!response?.comic) return await this.detailsWithoutDocument(mangaId)
 
-        // Remember slug/title so the first chapter read can resolve the mirror
-        // without re-fetching this same document.
         await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title, response.comic.hid, englishNames(response.comic))
 
         return parseComicDetails(
@@ -856,6 +868,54 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
             await getCoverage(this.stateManager, mangaId),
             await getPreferEnglishTitles(this.stateManager)
         )
+    }
+
+    /**
+     * Builds a series page for a title ComicK will not describe. Everything
+     * here comes from endpoints that do answer: the identity captured when
+     * the series was listed, a title search to recover it otherwise, and the
+     * chapter list, which works even when the series document does not.
+     */
+    private async detailsWithoutDocument(mangaId: string): Promise<SourceManga> {
+        const cached = await getCachedIdentity(this.stateManager, mangaId)
+        let title = cached?.title
+        let slug = cached?.slug
+        let cover: string | undefined = cached?.cover
+        let names = cached?.aliases
+
+        if (!title) {
+            // Nothing cached: recover the row from search, which still
+            // carries this series even though the detail endpoint does not.
+            const guess = titleFromSlug(slug ?? mangaId)
+            const rows = await this.fetchJson<CKSearchItem[]>(
+                new CKUrlBuilder(CK_API).addPath('v1.0').addPath('search')
+                    .addQuery('q', guess)
+                    .addQuery('limit', 20)
+                    .addQuery('tachiyomi', 'true')
+                    .build()
+            )
+            const row = (rows ?? []).find(r => r?.hid === mangaId)
+            if (row) {
+                title = row.title
+                slug = row.slug
+                cover = coverUrl(row.md_covers?.[0]?.b2key)
+                names = englishNames(row)
+            }
+        }
+
+        if (!title) throw new Error(`ComicK will not describe series "${mangaId}", and it is not in search either.`)
+
+        await cacheIdentity(this.stateManager, mangaId, slug, title, mangaId, names, cover)
+
+        return App.createSourceManga({
+            id: mangaId,
+            mangaInfo: App.createMangaInfo({
+                titles: [title],
+                image: cover ?? '',
+                status: 'Ongoing',
+                desc: 'ComicK does not publish a description for this series.'
+            })
+        })
     }
 
     /* -------------------------------------------------------------- *
@@ -1050,6 +1110,15 @@ export class ComicK implements ChapterProviding, HomePageSectionsProviding, Mang
      * would otherwise keep loading from the mirror forever, which is the
      * stale-pin problem that kept chapters fragmented long after the fix.
      */
+    /** Captures title/cover for every row a listing returned. */
+    private async rememberListing(rows: CKSearchItem[]): Promise<void> {
+        try {
+            await cacheListingIdentities(this.stateManager, rows ?? [], coverUrl)
+        } catch {
+            // Identity capture is an optimisation; never fail a listing for it.
+        }
+    }
+
     private async wipedStaleCaches(): Promise<boolean> {
         const stamp = Number(await this.stateManager.retrieve('selection_version') ?? 0)
         if (stamp === SELECTION_VERSION) return false

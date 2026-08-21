@@ -235,6 +235,8 @@ export interface SeriesIdentity {
      * safe to keep strict.
      */
     aliases?: string[]
+    /** Cover URL, so a series ComicK will not describe still shows one. */
+    cover?: string
 }
 
 export async function getCachedIdentity(stateManager: SourceStateManager, mangaId: string): Promise<SeriesIdentity | undefined> {
@@ -248,21 +250,56 @@ export async function cacheIdentity(
     slug?: string,
     title?: string,
     hid?: string,
-    aliases?: string[]
+    aliases?: string[],
+    cover?: string
 ): Promise<void> {
     if (!slug && !title && !hid) return
     const map = (await stateManager.retrieve('identity_map') as Record<string, SeriesIdentity>) ?? {}
     const previous = map[mangaId] ?? {}
     map[mangaId] = {
         ...previous,
-        slug,
-        title,
-        hid,
-        // Never replace a known alias list with nothing: some call sites
-        // only have the slug and title to hand.
-        aliases: aliases && aliases.length > 0 ? aliases : previous.aliases
+        // Never replace a known value with nothing: listings carry the title
+        // and cover, the series document carries the aliases, and whichever
+        // ran last must not erase what the other learned.
+        slug: slug ?? previous.slug,
+        title: title ?? previous.title,
+        hid: hid ?? previous.hid,
+        aliases: aliases && aliases.length > 0 ? aliases : previous.aliases,
+        cover: cover ?? previous.cover
     }
     await stateManager.store('identity_map', map)
+}
+
+/**
+ * Records what a listing already knows about each series it returned.
+ * ComicK's search carries titles and covers for series its own detail
+ * endpoint refuses to describe, so capturing them here is what lets those
+ * titles open at all.
+ */
+export async function cacheListingIdentities(
+    stateManager: SourceStateManager,
+    items: { hid?: string, slug?: string, title?: string, md_covers?: { b2key?: string }[], md_titles?: { title: string, lang?: string }[] }[],
+    coverOf: (b2key: string | undefined) => string
+): Promise<void> {
+    const map = (await stateManager.retrieve('identity_map') as Record<string, SeriesIdentity>) ?? {}
+    let changed = false
+
+    for (const item of items) {
+        if (!item?.hid || !item.title) continue
+        const previous = map[item.hid]
+        if (previous?.title && previous.cover) continue
+        map[item.hid] = {
+            ...previous,
+            slug: item.slug ?? previous?.slug,
+            title: item.title,
+            hid: item.hid,
+            aliases: englishNames(item).length > 0 ? englishNames(item) : previous?.aliases,
+            cover: coverOf(item.md_covers?.[0]?.b2key) || previous?.cover
+        }
+        changed = true
+    }
+
+    if (changed) await stateManager.store('identity_map', map)
 }
 
 /** English names ComicK knows a series by, primary title first, deduplicated. */
