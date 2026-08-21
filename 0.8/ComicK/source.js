@@ -1658,20 +1658,41 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     const map = await stateManager.retrieve("identity_map") ?? {};
     return map[mangaId];
   }
-  async function cacheIdentity(stateManager, mangaId, slug, title, hid, aliases) {
+  async function cacheIdentity(stateManager, mangaId, slug, title, hid, aliases, cover) {
     if (!slug && !title && !hid) return;
     const map = await stateManager.retrieve("identity_map") ?? {};
     const previous = map[mangaId] ?? {};
     map[mangaId] = {
       ...previous,
-      slug,
-      title,
-      hid,
-      // Never replace a known alias list with nothing: some call sites
-      // only have the slug and title to hand.
-      aliases: aliases && aliases.length > 0 ? aliases : previous.aliases
+      // Never replace a known value with nothing: listings carry the title
+      // and cover, the series document carries the aliases, and whichever
+      // ran last must not erase what the other learned.
+      slug: slug ?? previous.slug,
+      title: title ?? previous.title,
+      hid: hid ?? previous.hid,
+      aliases: aliases && aliases.length > 0 ? aliases : previous.aliases,
+      cover: cover ?? previous.cover
     };
     await stateManager.store("identity_map", map);
+  }
+  async function cacheListingIdentities(stateManager, items, coverOf) {
+    const map = await stateManager.retrieve("identity_map") ?? {};
+    let changed = false;
+    for (const item of items) {
+      if (!item?.hid || !item.title) continue;
+      const previous = map[item.hid];
+      if (previous?.title && previous.cover) continue;
+      map[item.hid] = {
+        ...previous,
+        slug: item.slug ?? previous?.slug,
+        title: item.title,
+        hid: item.hid,
+        aliases: englishNames(item).length > 0 ? englishNames(item) : previous?.aliases,
+        cover: coverOf(item.md_covers?.[0]?.b2key) || previous?.cover
+      };
+      changed = true;
+    }
+    if (changed) await stateManager.store("identity_map", map);
   }
   function englishNames(comic) {
     const seen = /* @__PURE__ */ new Set();
@@ -2847,7 +2868,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
     description: "Aggregator built on the official ComicK catalogue: global chapter-count floor, full tag taxonomy, sorting, time-windowed trending and community recommendations. Page images come from multiple sources, pinned per series so a read never switches mid-manga.",
     icon: "icon.png",
     name: "ComicK",
-    version: "5.3.0",
+    version: "5.4.0",
     authorWebsite: "https://comick.dev",
     websiteBaseURL: CK_SITE,
     contentRating: import_types.ContentRating.MATURE,
@@ -3114,7 +3135,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       const deliberate = !!query.title?.trim() || (query.includedTags ?? []).length > 0;
       const searchOptions = deliberate ? { ...options, minFollows: 0, requireEnglishTitle: false } : options;
       return App.createPagedResults({
-        results: parseSearchList(rows, searchOptions, query.title),
+        results: (await this.rememberListing(rows), parseSearchList(rows, searchOptions, query.title)),
         metadata: rows.length >= PAGE_SIZE ? { page: page + 1 } : void 0
       });
     }
@@ -3198,6 +3219,7 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
       }
       const items = await this.fetchJson(shelf2.url(page, ctx));
       const rows = Array.isArray(items) ? items : [];
+      await this.rememberListing(rows);
       const results = parseSearchList(rows, options);
       return App.createPagedResults({
         results,
@@ -3329,10 +3351,15 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
      * Series
      * -------------------------------------------------------------- */
     async getMangaDetails(mangaId) {
-      const response = await this.fetchJson(
-        new CKUrlBuilder(CK_API).addPath("comic").addPath(mangaId).build()
-      );
-      if (!response?.comic) throw new Error(`Could not load series "${mangaId}" from ComicK.`);
+      let response;
+      try {
+        response = await this.fetchJson(
+          new CKUrlBuilder(CK_API).addPath("comic").addPath(mangaId).build()
+        );
+      } catch (error) {
+        if (error?.name === "RateLimitedError") throw error;
+      }
+      if (!response?.comic) return await this.detailsWithoutDocument(mangaId);
       await cacheIdentity(this.stateManager, mangaId, response.comic.slug, response.comic.title, response.comic.hid, englishNames(response.comic));
       return parseComicDetails(
         response,
@@ -3340,6 +3367,43 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
         await getCoverage(this.stateManager, mangaId),
         await getPreferEnglishTitles(this.stateManager)
       );
+    }
+    /**
+     * Builds a series page for a title ComicK will not describe. Everything
+     * here comes from endpoints that do answer: the identity captured when
+     * the series was listed, a title search to recover it otherwise, and the
+     * chapter list, which works even when the series document does not.
+     */
+    async detailsWithoutDocument(mangaId) {
+      const cached = await getCachedIdentity(this.stateManager, mangaId);
+      let title = cached?.title;
+      let slug = cached?.slug;
+      let cover = cached?.cover;
+      let names = cached?.aliases;
+      if (!title) {
+        const guess = titleFromSlug(slug ?? mangaId);
+        const rows = await this.fetchJson(
+          new CKUrlBuilder(CK_API).addPath("v1.0").addPath("search").addQuery("q", guess).addQuery("limit", 20).addQuery("tachiyomi", "true").build()
+        );
+        const row = (rows ?? []).find((r) => r?.hid === mangaId);
+        if (row) {
+          title = row.title;
+          slug = row.slug;
+          cover = coverUrl(row.md_covers?.[0]?.b2key);
+          names = englishNames(row);
+        }
+      }
+      if (!title) throw new Error(`ComicK will not describe series "${mangaId}", and it is not in search either.`);
+      await cacheIdentity(this.stateManager, mangaId, slug, title, mangaId, names, cover);
+      return App.createSourceManga({
+        id: mangaId,
+        mangaInfo: App.createMangaInfo({
+          titles: [title],
+          image: cover ?? "",
+          status: "Ongoing",
+          desc: "ComicK does not publish a description for this series."
+        })
+      });
     }
     /* -------------------------------------------------------------- *
      * Chapters - sourced from the mirror, since official ComicK no
@@ -3452,6 +3516,13 @@ ${related.map((t) => `- ${t}`).join("\n")}`);
      * would otherwise keep loading from the mirror forever, which is the
      * stale-pin problem that kept chapters fragmented long after the fix.
      */
+    /** Captures title/cover for every row a listing returned. */
+    async rememberListing(rows) {
+      try {
+        await cacheListingIdentities(this.stateManager, rows ?? [], coverUrl);
+      } catch {
+      }
+    }
     async wipedStaleCaches() {
       const stamp = Number(await this.stateManager.retrieve("selection_version") ?? 0);
       if (stamp === SELECTION_VERSION) return false;
